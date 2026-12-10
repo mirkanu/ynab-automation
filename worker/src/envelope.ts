@@ -34,6 +34,12 @@ export interface Envelope {
       body: {
         html: string;
         text: string;
+        /**
+         * The raw MIME, sent only when neither an HTML nor a text part could
+         * be extracted. The app has a MIME parser, so it can read the message
+         * itself rather than lose it.
+         */
+        raw?: string;
       };
     };
   };
@@ -58,6 +64,8 @@ export interface BuildEnvelopeOptions {
   inboundAddress: string;
   /** Used as the message-id when the message carries none. */
   fallbackMessageId: string;
+  /** The raw MIME, used only when no body part could be extracted. */
+  rawMime?: string | undefined;
 }
 
 /**
@@ -106,6 +114,14 @@ export function buildEnvelope(message: ParsedMessage, options: BuildEnvelopeOpti
         body: {
           html: message.html ?? '',
           text: message.text ?? '',
+          // Only when nothing could be extracted: the app can parse the raw
+          // MIME itself, and a message with no body part is better than a
+          // message that is not there at all.
+          ...(message.html || message.text
+            ? {}
+            : options.rawMime
+              ? { raw: options.rawMime }
+              : {}),
         },
       },
     },

@@ -339,3 +339,34 @@ describe('Gmail forwarding confirmations', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('a message with no readable body', () => {
+  it('is sent as raw MIME, so the app can parse it itself', () => {
+    const envelope = buildEnvelope(
+      {
+        messageId: '<x@y>',
+        from: { address: 'forwarding-noreply@google.com' },
+        subject: 'Gmail Forwarding Confirmation',
+      },
+      { ...OPTIONS, rawMime: 'From: forwarding-noreply@google.com\r\n\r\nConfirmation code: 314159' },
+    );
+
+    expect(envelope.trigger.event.body.html).toBe('');
+    expect(envelope.trigger.event.body.raw).toContain('Confirmation code: 314159');
+  });
+
+  it('leaves the raw MIME out when a body part was read', () => {
+    const envelope = buildEnvelope(
+      {
+        messageId: '<x@y>',
+        from: { address: 'auto-confirm@amazon.co.uk' },
+        subject: 'Ordered',
+        html: '<p>Total 12.34</p>',
+      },
+      { ...OPTIONS, rawMime: 'raw mime' },
+    );
+
+    expect(envelope.trigger.event.body.raw).toBeUndefined();
+    expect(Object.keys(envelope.trigger.event.body)).toEqual(['html', 'text']);
+  });
+});

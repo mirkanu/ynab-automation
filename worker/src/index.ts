@@ -88,6 +88,10 @@ export default {
     const envelope = buildEnvelope(parsedMessage, {
       inboundAddress: env.INBOUND_ADDRESS,
       fallbackMessageId: await syntheticMessageId(raw),
+      // A message whose body part could not be extracted is sent as raw MIME
+      // rather than as nothing — Gmail's forwarding confirmation arrived
+      // that way, and the code in it is what the operator needs.
+      rawMime: parsedMessage.html || parsedMessage.text ? undefined : raw,
     });
 
     const target = confirmation ? env.VERIFICATION_URL : env.APP_WEBHOOK_URL;
