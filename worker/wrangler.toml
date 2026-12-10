@@ -11,6 +11,11 @@ workers_dev = false
 # application code is unchanged by the move off Pipedream.
 APP_WEBHOOK_URL = "https://ynab.gsdlabs.dev/api/webhook"
 
+# Where Gmail's forwarding confirmation goes. It is not an order email: it
+# carries the code the operator has to paste back into Gmail, and it must
+# never be parsed as an order.
+VERIFICATION_URL = "https://ynab.gsdlabs.dev/api/inbound/verification"
+
 # The address mail is sent to. Used to recognise our own address among the
 # recipients, so the forwarding person's address can be preferred.
 INBOUND_ADDRESS = "ynab@gsdlabs.dev"

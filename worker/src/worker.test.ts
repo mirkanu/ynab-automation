@@ -3,6 +3,7 @@ import PostalMime from 'postal-mime';
 import { buildEnvelope, type ParsedMessage } from './envelope';
 import { deliver } from './deliver';
 import { toParsedMessage } from './index';
+import { isForwardingConfirmation } from './forwarding';
 import worker from './index';
 
 const OPTIONS = { inboundAddress: 'ynab@gsdlabs.dev', fallbackMessageId: '<fallback@gsdlabs.dev>' };
@@ -224,6 +225,7 @@ describe('the email handler', () => {
       } as unknown as ForwardableEmailMessage,
       {
         APP_WEBHOOK_URL: 'https://ynab.gsdlabs.dev/api/webhook',
+        VERIFICATION_URL: 'https://ynab.gsdlabs.dev/api/inbound/verification',
         INBOUND_ADDRESS: 'ynab@gsdlabs.dev',
       },
     );
@@ -259,6 +261,7 @@ describe('the email handler', () => {
       } as unknown as ForwardableEmailMessage,
       {
         APP_WEBHOOK_URL: 'https://ynab.gsdlabs.dev/api/webhook',
+        VERIFICATION_URL: 'https://ynab.gsdlabs.dev/api/inbound/verification',
         INBOUND_ADDRESS: 'ynab@gsdlabs.dev',
       },
     );
@@ -268,6 +271,70 @@ describe('the email handler', () => {
     expect(body.trigger.event.headers['message-id']).toMatch(
       /^<ynab-emailrouting-[0-9a-f]{64}@gsdlabs\.dev>$/,
     );
+
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('Gmail forwarding confirmations', () => {
+  const gmailConfirmation = [
+    'From: forwarding-noreply@google.com',
+    'To: ynab@gsdlabs.dev',
+    'Subject: Gmail Forwarding Confirmation',
+    'Message-ID: <aaa111bbb@google.com>',
+    'MIME-Version: 1.0',
+    'Content-Type: text/html; charset="UTF-8"',
+    '',
+    '<html><body><p>Gmail Forwarding Confirmation</p><p>Confirmation code: 314159</p>' +
+      '<p><a href="https://mail.google.com/mail/u/0/?e=ABC">Confirm forwarding address</a></p>' +
+      '</body></html>',
+  ].join('\r\n');
+
+  it('are recognised by sender, subject and body', () => {
+    expect(isForwardingConfirmation({ from: 'forwarding-noreply@google.com' })).toBe(true);
+    expect(isForwardingConfirmation({ subject: 'Gmail Forwarding Confirmation' })).toBe(true);
+    expect(isForwardingConfirmation({ body: 'To confirm that you want to forward mail' })).toBe(true);
+  });
+
+  it('are not confused with an order email', () => {
+    expect(
+      isForwardingConfirmation({
+        from: 'auto-confirm@amazon.co.uk',
+        subject: 'Ordered: PAVOI 14K Yellow Gold',
+        body: 'Your order confirmation code: 204-6619432-1614766 Total £43.73',
+      }),
+    ).toBe(false);
+  });
+
+  it('are not confused with ordinary Google mail', () => {
+    expect(
+      isForwardingConfirmation({
+        from: 'notifications@google.com',
+        subject: 'Google Workspace weekly update',
+        body: 'Your workspace summary',
+      }),
+    ).toBe(false);
+  });
+
+  it('go to the verification route, not the order webhook', async () => {
+    const fetchMock = vi.fn(async () => new Response('{"received":true}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await worker.email(
+      {
+        raw: new Response(gmailConfirmation).body,
+        to: 'ynab@gsdlabs.dev',
+        from: 'forwarding-noreply@google.com',
+      } as unknown as ForwardableEmailMessage,
+      {
+        APP_WEBHOOK_URL: 'https://ynab.gsdlabs.dev/api/webhook',
+        VERIFICATION_URL: 'https://ynab.gsdlabs.dev/api/inbound/verification',
+        INBOUND_ADDRESS: 'ynab@gsdlabs.dev',
+      },
+    );
+
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url).toBe('https://ynab.gsdlabs.dev/api/inbound/verification');
 
     vi.unstubAllGlobals();
   });

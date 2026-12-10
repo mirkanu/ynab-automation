@@ -11,6 +11,8 @@ import type { Envelope } from './envelope';
 export interface Env {
   /** The app's webhook — `https://ynab.gsdlabs.dev/api/webhook`. */
   APP_WEBHOOK_URL: string;
+  /** Where Gmail's forwarding confirmation goes — not an order email. */
+  VERIFICATION_URL: string;
   /** The address mail is sent to — `ynab@gsdlabs.dev`. */
   INBOUND_ADDRESS: string;
 }

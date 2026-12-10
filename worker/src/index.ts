@@ -14,6 +14,7 @@
 import PostalMime from 'postal-mime';
 import { buildEnvelope, type ParsedMessage } from './envelope';
 import { deliver, type Env } from './deliver';
+import { isForwardingConfirmation } from './forwarding';
 
 export type { Env };
 
@@ -72,17 +73,31 @@ export default {
   async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
     const raw = await new Response(message.raw).text();
     const parsed = await PostalMime.parse(raw);
-    const envelope = buildEnvelope(toParsedMessage(parsed), {
+    const parsedMessage = toParsedMessage(parsed);
+
+    // Gmail's forwarding confirmation is not an order email. It goes to the
+    // app's verification route, which records it and tells the operator the
+    // code to paste back into Gmail.
+    const confirmation = isForwardingConfirmation({
+      from: parsedMessage.from?.address ?? null,
+      subject: parsedMessage.subject ?? null,
+      html: parsedMessage.html ?? null,
+      text: parsedMessage.text ?? null,
+    });
+
+    const envelope = buildEnvelope(parsedMessage, {
       inboundAddress: env.INBOUND_ADDRESS,
       fallbackMessageId: await syntheticMessageId(raw),
     });
 
-    const delivered = await deliver(env.APP_WEBHOOK_URL, envelope);
+    const target = confirmation ? env.VERIFICATION_URL : env.APP_WEBHOOK_URL;
+    const delivered = await deliver(target, envelope);
     if (!delivered) {
       console.error(
         '[ynab-inbound] message was not delivered',
         envelope.trigger.event.headers['message-id'],
         envelope.trigger.event.headers.subject,
+        confirmation ? '(forwarding confirmation)' : '',
       );
     }
   },
