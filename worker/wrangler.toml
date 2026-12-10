@@ -1,0 +1,19 @@
+name = "ynab-inbound"
+main = "src/index.ts"
+compatibility_date = "2026-12-10"
+
+# The Worker is reached only by Cloudflare Email Routing. It is not published
+# to workers.dev and has no route of its own.
+workers_dev = false
+
+[vars]
+# The app's webhook. The app parses the envelope this Worker produces, so the
+# application code is unchanged by the move off Pipedream.
+APP_WEBHOOK_URL = "https://ynab.gsdlabs.dev/api/webhook"
+
+# The address mail is sent to. Used to recognise our own address among the
+# recipients, so the forwarding person's address can be preferred.
+INBOUND_ADDRESS = "ynab@gsdlabs.dev"
+
+# There are no secrets here on purpose. The Worker holds no credential: it
+# reads mail and posts it. The app's sender allow-list is the gate.
