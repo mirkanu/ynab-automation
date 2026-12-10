@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import PostalMime from 'postal-mime';
 import { buildEnvelope, type ParsedMessage } from './envelope';
 import { deliver } from './deliver';
 import { toParsedMessage } from './index';
+import worker from './index';
 
 const OPTIONS = { inboundAddress: 'ynab@gsdlabs.dev', fallbackMessageId: '<fallback@gsdlabs.dev>' };
 
@@ -186,5 +187,88 @@ describe('a real forwarded email', () => {
     expect(envelope.trigger.event.headers.to.value[0].address).toBe('manuelkuhs@gmail.com');
     expect(envelope.trigger.event.headers.subject).toBe('Ordered: PAVOI 14K Yellow Gold');
     expect(envelope.trigger.event.body.html).toContain('Total £43.73');
+  });
+});
+
+describe('the email handler', () => {
+  /**
+   * What Gmail's auto-forward actually delivers: the retailer's From, the
+   * original recipient's To, and the forwarding destination added on top.
+   * The app resolves the forwarding person from that To header — which is
+   * what tells it which YNAB account the transaction belongs to.
+   */
+  const gmailForward = [
+    'Return-Path: <bounce-6f6d1c2e@mail.amazonses.com>',
+    'From: auto-confirm@amazon.co.uk',
+    'To: manuelkuhs@gmail.com',
+    'Subject: Ordered: PAVOI 14K Yellow Gold',
+    'Message-ID: <444555666@eu-west-1.amazonses.com>',
+    'Delivered-To: ynab@gsdlabs.dev',
+    'X-Forwarded-To: ynab@gsdlabs.dev',
+    'Date: Fri, 4 Dec 2026 14:21:20 +0000',
+    'MIME-Version: 1.0',
+    'Content-Type: text/html; charset="UTF-8"',
+    '',
+    '<html><body><p>Total £43.73</p><blockquote>PAVOI 14K Yellow Gold</blockquote></body></html>',
+  ].join('\r\n');
+
+  it('posts the app\'s envelope with the forwarding address, not ours', async () => {
+    const fetchMock = vi.fn(async () => new Response('{"received":true}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await worker.email(
+      {
+        raw: new Response(gmailForward).body,
+        to: 'ynab@gsdlabs.dev',
+        from: 'auto-confirm@amazon.co.uk',
+      } as unknown as ForwardableEmailMessage,
+      {
+        APP_WEBHOOK_URL: 'https://ynab.gsdlabs.dev/api/webhook',
+        INBOUND_ADDRESS: 'ynab@gsdlabs.dev',
+      },
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://ynab.gsdlabs.dev/api/webhook');
+
+    const body = JSON.parse(String(init.body));
+    expect(body.trigger.event.headers['message-id']).toBe('<444555666@eu-west-1.amazonses.com>');
+    expect(body.trigger.event.headers.from.value[0].address).toBe('auto-confirm@amazon.co.uk');
+    // The forwarding person, so the app files it against the right account.
+    expect(body.trigger.event.headers.to.value[0].address).toBe('manuelkuhs@gmail.com');
+    expect(body.trigger.event.body.html).toContain('Total £43.73');
+
+    vi.unstubAllGlobals();
+  });
+
+  it('gives a message with no message-id a stable synthetic one', async () => {
+    const fetchMock = vi.fn(async () => new Response('{"received":true}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const withoutId = gmailForward
+      .split('\r\n')
+      .filter((line) => !line.startsWith('Message-ID:'))
+      .join('\r\n');
+
+    await worker.email(
+      {
+        raw: new Response(withoutId).body,
+        to: 'ynab@gsdlabs.dev',
+        from: 'auto-confirm@amazon.co.uk',
+      } as unknown as ForwardableEmailMessage,
+      {
+        APP_WEBHOOK_URL: 'https://ynab.gsdlabs.dev/api/webhook',
+        INBOUND_ADDRESS: 'ynab@gsdlabs.dev',
+      },
+    );
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const body = JSON.parse(String(init.body));
+    expect(body.trigger.event.headers['message-id']).toMatch(
+      /^<ynab-emailrouting-[0-9a-f]{64}@gsdlabs\.dev>$/,
+    );
+
+    vi.unstubAllGlobals();
   });
 });
