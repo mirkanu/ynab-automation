@@ -1,6 +1,6 @@
 name = "ynab-inbound"
 main = "src/index.ts"
-compatibility_date = "2026-12-10"
+compatibility_date = "2025-01-01"
 
 # The Worker is reached only by Cloudflare Email Routing. It is not published
 # to workers.dev and has no route of its own.
