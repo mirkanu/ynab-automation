@@ -95,4 +95,41 @@ describe('extractForwardingConfirmation', () => {
   it('copes with an empty body', () => {
     expect(extractForwardingConfirmation('')).toEqual({ code: null, link: null });
   });
+
+  it('reads the code out of a plain-text body, the way Gmail sent it', () => {
+    // The real message on 2026-12-10 arrived with no HTML part at all.
+    const text = [
+      'Gmail Forwarding Confirmation',
+      '',
+      'You asked to forward mail from manuelkuhs@gmail.com to ynab@gsdlabs.dev.',
+      '',
+      'To confirm this request, please paste the following confirmation code into the',
+      "verification box in Gmail's Forwarding and POP/IMAP settings:",
+      '',
+      '314159',
+      '',
+      'If you did not request this, ignore this email.',
+    ].join('\n');
+
+    expect(extractForwardingConfirmation(text).code).toBe('314159');
+  });
+
+  it('does not read a slice of an order number as a code', () => {
+    expect(
+      extractForwardingConfirmation('Your order confirmation code: 204-6619432-1614766').code,
+    ).toBeNull();
+  });
+
+  it('does not read a code out of a message that is not a confirmation', () => {
+    expect(extractForwardingConfirmation('Order 204-6619432-1614766 total 43.73').code).toBeNull();
+  });
+
+  it('recognises a confirmation whose phrase is split by markup', () => {
+    expect(
+      isForwardingConfirmation({
+        from: 'someone@example.com',
+        body: 'To confirm that you <b>want</b> to forward mail to this address',
+      }),
+    ).toBe(true);
+  });
 });

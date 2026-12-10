@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { handleForwardingConfirmation } from '@/lib/forwarding-confirmation';
+import { extractHtmlFromRawMime } from '@/lib/email';
 
 /**
  * The quiet path for Gmail's forwarding confirmation.
@@ -18,6 +19,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const headers = body?.trigger?.event?.headers ?? {};
     const html: string = body?.trigger?.event?.body?.html ?? '';
+    const text: string = body?.trigger?.event?.body?.text ?? '';
+    const raw: string = body?.trigger?.event?.body?.raw ?? '';
     const subject: string | null = headers.subject ?? null;
     const sender: string | null = headers?.from?.value?.[0]?.address ?? null;
     const messageId: string =
@@ -25,11 +28,20 @@ export async function POST(req: NextRequest) {
         ? headers['message-id']
         : `forwarding-verification-${Date.now()}`;
 
+    // The body may be HTML, plain text, or neither — Gmail's confirmation
+    // arrived as text only on the first attempt. If the Worker could not
+    // extract a part, it sends the raw MIME and the app parses it here.
+    let content = html || text;
+    if (!content && raw) {
+      content = (await extractHtmlFromRawMime(raw)) ?? '';
+    }
+
     const { code } = await handleForwardingConfirmation({
       messageId,
       sender,
       subject,
-      html,
+      body: content,
+      raw: html || text || raw || null,
     });
 
     return NextResponse.json(

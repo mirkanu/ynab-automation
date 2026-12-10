@@ -148,13 +148,15 @@ export async function POST(req: NextRequest) {
     // where one arrives on the order path anyway: it must be recorded and
     // reported as a confirmation, never parsed as an order and never raise
     // an "unprocessable order" alert.
-    if (isForwardingConfirmation({ from: sender, subject, body: html })) {
+    const confirmationBody = html || text;
+    if (isForwardingConfirmation({ from: sender, subject, body: confirmationBody })) {
       console.log('Forwarding confirmation received — not an order:', messageId);
       const { code } = await handleForwardingConfirmation({
         messageId,
         sender,
         subject,
-        html,
+        body: confirmationBody,
+        raw: html || text || null,
       });
       return NextResponse.json(
         { received: true, kind: 'forwarding_verification', code },
