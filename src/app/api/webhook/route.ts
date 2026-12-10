@@ -15,6 +15,8 @@ import { sendErrorNotification } from '@/lib/notify';
 import { loadConfig, getSenderByEmail, notificationSuffix } from '@/lib/config';
 import { writeActivityLog } from '@/lib/activity-log';
 import { getSetting } from '@/lib/settings';
+import { isForwardingConfirmation } from '@/lib/forwarding-verification';
+import { handleForwardingConfirmation } from '@/lib/forwarding-confirmation';
 import {
   FIRST_RETRY_DELAY_MS,
   loadCurrencyRules,
@@ -138,6 +140,27 @@ export async function POST(req: NextRequest) {
     // Step 3: Extract sender early (needed for notifications)
     const sender = extractOriginalSender(body);
     const senderKey = (sender ?? '').toLowerCase();
+
+    // Step 3b: Safety net — Gmail's forwarding confirmation is not an order.
+    //
+    // The Cloudflare Worker recognises the confirmation and posts it to
+    // /api/inbound/verification. This check is the backstop for the case
+    // where one arrives on the order path anyway: it must be recorded and
+    // reported as a confirmation, never parsed as an order and never raise
+    // an "unprocessable order" alert.
+    if (isForwardingConfirmation({ from: sender, subject, body: html })) {
+      console.log('Forwarding confirmation received — not an order:', messageId);
+      const { code } = await handleForwardingConfirmation({
+        messageId,
+        sender,
+        subject,
+        html,
+      });
+      return NextResponse.json(
+        { received: true, kind: 'forwarding_verification', code },
+        { status: 200 },
+      );
+    }
 
     // Step 4: Record as processed
     console.log('Processing order email from:', sender, 'messageId:', messageId);

@@ -14,6 +14,7 @@ const statuses = [
   { value: 'no_price_expected', label: 'No Price Expected' },
   { value: 'no_message_id', label: 'No Message ID' },
   { value: 'retry_pending', label: 'Retry Pending' },
+  { value: 'forwarding_verification', label: 'Forwarding Verification' },
 ];
 
 const inputStyle = {

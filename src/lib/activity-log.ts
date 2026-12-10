@@ -1,19 +1,33 @@
 import { prisma } from '@/lib/db'
 
+/**
+ * What a log row's `parseResult` column holds.
+ *
+ * An order email's parse result is the extracted order. A Gmail forwarding
+ * confirmation is not an order, so its row holds the confirmation code and
+ * link instead.
+ */
+export type ActivityParseResult =
+  | {
+      retailer: string
+      amount: number
+      date: string
+      currency: string
+      description: string
+    }
+  | {
+      confirmationCode?: string | null
+      confirmationLink?: string | null
+    }
+
 export interface ActivityLogEntry {
   messageId: string
-  status: 'success' | 'test' | 'parse_error' | 'ynab_error' | 'unknown_sender' | 'duplicate' | 'no_message_id' | 'invalid_amount' | 'duplicate_order' | 'no_price_expected' | 'retry_pending'
+  status: 'success' | 'test' | 'parse_error' | 'ynab_error' | 'unknown_sender' | 'duplicate' | 'no_message_id' | 'invalid_amount' | 'duplicate_order' | 'no_price_expected' | 'retry_pending' | 'forwarding_verification'
   sender?: string
   subject?: string
   rawBody?: string
   orderNumber?: string
-  parseResult?: {
-    retailer: string
-    amount: number
-    date: string
-    currency: string
-    description: string
-  }
+  parseResult?: ActivityParseResult
   ynabResult?: {
     transactionId: string
     amount: number
@@ -74,13 +88,7 @@ export interface ActivityLogPatch {
   status?: string
   errorType?: string | null
   errorMessage?: string | null
-  parseResult?: {
-    retailer: string
-    amount: number
-    date: string
-    currency: string
-    description: string
-  }
+  parseResult?: ActivityParseResult
   ynabResult?: {
     transactionId: string
     amount: number
