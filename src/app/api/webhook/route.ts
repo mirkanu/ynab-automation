@@ -290,7 +290,7 @@ ${contentForNotification}
       }
 
       console.error('Claude parsing failed for messageId:', messageId);
-      const appUrl = process.env.YNAB_APP_URL ?? '';
+      const appUrl = process.env.YNAB_APP_URL ?? process.env.APP_URL ?? '';
       await sendErrorNotification({
         to: config.adminEmail,
         subject: `YNAB automation: failed to parse order email${notificationSuffix(senderInfo)}`,
@@ -320,7 +320,7 @@ ${contentForNotification}
     // in parseOrderEmail's validation, so this guard catches what that check misses.
     if (!Number.isFinite(parsed.amount) || parsed.amount <= 0) {
       console.warn('Rejected parsed order — invalid amount:', parsed.amount, 'messageId:', messageId);
-      const appUrl = process.env.YNAB_APP_URL ?? '';
+      const appUrl = process.env.YNAB_APP_URL ?? process.env.APP_URL ?? '';
       await sendErrorNotification({
         to: config.adminEmail,
         subject: `YNAB automation: no valid amount found${notificationSuffix(senderInfo)}`,

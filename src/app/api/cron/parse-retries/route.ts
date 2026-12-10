@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'config unavailable' }, { status: 500 })
   }
 
-  const appUrl = process.env.YNAB_APP_URL ?? ''
+  const appUrl = process.env.YNAB_APP_URL ?? process.env.APP_URL ?? ''
 
   let due: Array<{
     id: number
