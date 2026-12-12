@@ -179,6 +179,13 @@ describe('pairing guards', () => {
   it('still recognises interest behind a trailing qualifier', () => {
     expect(isFeeOrInterest('Wise Interest (Reconciliation)')).toBe(true);
   });
+
+  it('reads Wise\'s "Currency Conversion Fee" as the conversion it is, not as a fee', () => {
+    // Wise names the debit it takes from the €Wise Euro account for an
+    // EUR→GBP conversion this way. Treating it as a fee hides the pair.
+    expect(isFeeOrInterest('Currency Conversion Fee')).toBe(false);
+    expect(isConversionPayee('Currency Conversion Fee')).toBe(true);
+  });
 });
 
 describe('conversion payee guard', () => {
@@ -389,5 +396,43 @@ describe('detectTransferPairs', () => {
     });
     const pairs = await detectTransferPairs();
     expect(pairs).toEqual([]);
+  });
+
+  it('finds the 2026-12-03 Wise conversion whose EUR row is named "Currency Conversion Fee"', async () => {
+    stubYnabTransactions({
+      [EUR_ACCOUNT_ID]: [
+        // The EUR side of the real 2026-12-03 conversion. Wise labels the
+        // debit it takes from the €Wise Euro account this way.
+        { id: 'eur-ccf-raw', date: '2026-12-03', amount: -2_985_670, payee_name: 'Currency Conversion Fee', memo: null, transfer_account_id: null, deleted: false },
+        // The same day's fees and an ordinary spend — none of them is a pair.
+        { id: 'eur-ccf-fee', date: '2026-12-03', amount: -14_330, payee_name: 'Wise Fee', memo: null, transfer_account_id: null, deleted: false },
+        { id: 'eur-ccf-spend', date: '2026-12-03', amount: -63_630, payee_name: 'Lidl', memo: null, transfer_account_id: null, deleted: false },
+      ],
+      [UK_CURRENT_ID]: [],
+      [GBP_WISE_ID]: [
+        // The GBP side of the same conversion.
+        { id: 'gbp-ccf-leg', date: '2026-12-03', amount: 2_490_500, payee_name: 'Converted Eur To', memo: null, transfer_account_id: null, deleted: false },
+      ],
+    });
+
+    const pairs = await detectTransferPairs();
+    expect(pairs).toHaveLength(1);
+
+    const pair = pairs[0];
+    expect(pair.eurTxnId).toBe('eur-ccf-raw');
+    expect(pair.gbpTxnId).toBe('gbp-ccf-leg');
+    expect(pair.eurAmountMilliunits).toBe(-2_985_670);
+    expect(pair.gbpAmountMilliunits).toBe(2_490_500);
+    expect(pair.gbpAccountId).toBe(GBP_WISE_ID);
+    expect(pair.date).toBe('2026-12-03');
+
+    const memo = buildConversionMemo({
+      eurAmountMilliunits: pair.eurAmountMilliunits,
+      eurMemo: pair.eurMemo,
+      gbpAmountMilliunits: pair.gbpAmountMilliunits,
+    });
+    expect(memo).toBe(
+      '-2,985.67 EUR (FX rate: 0.83415) · Converted 2,985.67 EUR to 2,490.50 GBP using GSDlabs (skipped)',
+    );
   });
 });
