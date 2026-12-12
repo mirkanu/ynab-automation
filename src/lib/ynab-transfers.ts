@@ -184,21 +184,14 @@ function stripPayeeQualifier(payeeName: string): string {
   return payeeName.replace(/\s*\([^)]*\)\s*$/, '').trim();
 }
 
-// Fees and interest are never the EUR side of a conversion, and a fee or
-// interest credit on the GBP side is never the other half of one.
-// Word boundaries keep "Coffee" — which contains the letters "fee" — out.
-const FEE_OR_INTEREST_PATTERN = /\bfees?\b|\binterests?\b/;
-
-export function isFeeOrInterest(payeeName: string | null): boolean {
-  const payee = stripPayeeQualifier(payeeName ?? '').toLowerCase();
-  return FEE_OR_INTEREST_PATTERN.test(payee);
-}
-
 // The EUR side of a conversion is a money-out, never a spend. Only payees
 // that read as a conversion or a transfer may be paired — otherwise an
 // ordinary spend that happens to sit near a GBP inflow would be deleted.
 const CONVERSION_PAYEE_PATTERNS = [
   /convert/i,
+  // Wise names the conversion itself "Currency Conversion Fee" — the word
+  // "conversion" is a conversion however the payee is worded.
+  /conversion/i,
   /sent money/i,
   /money transfer/i,
   /^transfer\s*:/i,
@@ -207,6 +200,23 @@ const CONVERSION_PAYEE_PATTERNS = [
 export function isConversionPayee(payeeName: string | null): boolean {
   const payee = stripPayeeQualifier(payeeName ?? '').trim();
   return CONVERSION_PAYEE_PATTERNS.some(p => p.test(payee));
+}
+
+// Fees and interest are never the EUR side of a conversion, and a fee or
+// interest credit on the GBP side is never the other half of one.
+// Word boundaries keep "Coffee" — which contains the letters "fee" — out.
+const FEE_OR_INTEREST_PATTERN = /\bfees?\b|\binterests?\b/;
+
+export function isFeeOrInterest(payeeName: string | null): boolean {
+  const payee = stripPayeeQualifier(payeeName ?? '').toLowerCase();
+  if (!FEE_OR_INTEREST_PATTERN.test(payee)) return false;
+  // A payee that reads as a conversion wins over the fee wording. Wise names
+  // the debit it takes from the €Wise Euro account for an EUR→GBP conversion
+  // "Currency Conversion Fee" — that row IS the conversion, not a fee charged
+  // on top of it, and it is the EUR side of the pair. Reading it as a fee
+  // hides the pair entirely.
+  if (isConversionPayee(payeeName)) return false;
+  return true;
 }
 
 // Smallest conversion worth pairing, in milliunits (£50). The smallest real
