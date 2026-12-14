@@ -1,11 +1,183 @@
 import { describe, it, expect } from 'vitest';
 
 import {
+  RECON_MEMO_LIMIT,
+  buildReconMemo,
   computeInterestGbp,
-  computeFxImpactGbp,
-  computeExplainedPct,
-  isWithinReconcileBand,
+  decomposeGap,
+  parseEurAmount,
+  parseReconMemo,
+  type PeriodRow,
 } from './ynab-eur-reconciliation';
+import { PERIOD_ROWS_2026_11_07_TO_2026_12_14 } from './period-fixture';
+
+describe('parseEurAmount', () => {
+  it('reads the EUR amount and ignores the rate', () => {
+    expect(parseEurAmount('-110 EUR (FX rate: 0.8332)')).toBeCloseTo(-110, 6);
+    expect(parseEurAmount('880 EUR (FX rate: 0.8332)')).toBeCloseTo(880, 6);
+  });
+
+  it('reads a conversion memo', () => {
+    expect(parseEurAmount('-2,985.67 EUR to 2,490.50 GBP using GSDlabs (skipped)')).toBeCloseTo(-2985.67, 6);
+  });
+
+  it('reads the legacy recon memo shape', () => {
+    expect(parseEurAmount('EUR15,560.72 to GBP12,981.53, interest 2.25%')).toBeCloseTo(15560.72, 6);
+  });
+
+  it('returns null when there is no EUR amount - the EUR side of the move is lost', () => {
+    expect(parseEurAmount(null)).toBeNull();
+    expect(parseEurAmount('Entered automatically by YNAB')).toBeNull();
+    expect(parseEurAmount('null')).toBeNull();
+  });
+});
+
+describe('parseReconMemo', () => {
+  it('reads a v2 memo written by this app', () => {
+    const memo = 'EUR recon 2026-12-14 | gap -52.75 GBP | fx +34.23 drift +0.47 unmatched -87.46 | '
+      + 'anchor 2026-11-07 15560.72@0.83425=12981.53 | note: 14 Dec eBay EUR 106.51 pending';
+    const parsed = parseReconMemo(memo);
+    expect(parsed?.format).toBe('v2');
+    expect(parsed?.date).toBe('2026-12-14');
+    expect(parsed?.gapGbp).toBeCloseTo(-52.75, 6);
+    expect(parsed?.fxRevalGbp).toBeCloseTo(34.23, 6);
+    expect(parsed?.rateDriftGbp).toBeCloseTo(0.47, 6);
+    expect(parsed?.unmatchedGbp).toBeCloseTo(-87.46, 6);
+    expect(parsed?.note).toBe('14 Dec eBay EUR 106.51 pending');
+    expect(parsed?.anchor).toEqual({
+      date: '2026-11-07',
+      eurAmount: 15560.72,
+      gbpAmount: 12981.53,
+      rate: 0.83425,   // the memo stores the rate to 6 dp; that is the anchor
+    });
+  });
+
+  it('reads a legacy memo and derives the rate from the two anchors', () => {
+    const parsed = parseReconMemo(
+      'EUR15,560.72 to GBP12,981.53, interest 2.25%, FX impact £-376.57 (rate 0.8585->0.8343)',
+    );
+    expect(parsed?.format).toBe('legacy');
+    expect(parsed?.anchor?.eurAmount).toBeCloseTo(15560.72, 6);
+    expect(parsed?.anchor?.gbpAmount).toBeCloseTo(12981.53, 6);
+    expect(parsed?.anchor?.rate).toBeCloseTo(12981.53 / 15560.72, 10);
+  });
+
+  it('returns null for nothing, and an empty parse for an unrelated memo', () => {
+    expect(parseReconMemo(null)).toBeNull();
+    expect(parseReconMemo('')).toBeNull();
+    expect(parseReconMemo('Entered automatically by YNAB')?.format).toBe('unknown');
+  });
+});
+
+describe('buildReconMemo', () => {
+  it('carries the gap, the breakdown and the anchor', () => {
+    const memo = buildReconMemo({
+      date: '2026-12-14',
+      gapGbp: -52.75,
+      fxRevalGbp: 34.23,
+      rateDriftGbp: 0.47,
+      unmatchedGbp: -87.46,
+      anchor: { date: '2026-11-07', eurAmount: 15560.72, gbpAmount: 12981.53, rate: 12981.53 / 15560.72 },
+      note: '14 Dec eBay EUR 106.51 pending',
+    });
+    expect(memo).toContain('EUR recon 2026-12-14');
+    expect(memo).toContain('gap -52.75 GBP');
+    expect(memo).toContain('unmatched -87.46');
+    expect(memo).toContain('anchor 2026-11-07');
+    expect(memo).toContain('note: 14 Dec eBay EUR 106.51 pending');
+    expect(memo.length).toBeLessThanOrEqual(RECON_MEMO_LIMIT);
+  });
+
+  it('stays inside the memo limit with a long note', () => {
+    const memo = buildReconMemo({
+      date: '2026-12-14',
+      gapGbp: -52.75,
+      fxRevalGbp: 34.23,
+      rateDriftGbp: 0.47,
+      unmatchedGbp: -87.46,
+      anchor: { date: '2026-11-07', eurAmount: 15560.72, gbpAmount: 12981.53, rate: 0.83425 },
+      note: 'x'.repeat(300),
+    });
+    expect(memo.length).toBeLessThanOrEqual(RECON_MEMO_LIMIT);
+  });
+
+  it('round-trips through the parser', () => {
+    const memo = buildReconMemo({
+      date: '2026-12-14',
+      gapGbp: -52.75,
+      fxRevalGbp: 34.23,
+      rateDriftGbp: 0.47,
+      unmatchedGbp: -87.46,
+      anchor: { date: '2026-11-07', eurAmount: 15560.72, gbpAmount: 12981.53, rate: 0.83425 },
+      note: 'pending eBay',
+    });
+    const parsed = parseReconMemo(memo);
+    expect(parsed?.gapGbp).toBeCloseTo(-52.75, 6);
+    expect(parsed?.unmatchedGbp).toBeCloseTo(-87.46, 6);
+    expect(parsed?.anchor?.eurAmount).toBeCloseTo(15560.72, 6);
+    expect(parsed?.anchor?.rate).toBeCloseTo(0.83425, 6);
+    expect(parsed?.note).toBe('pending eBay');
+  });
+});
+
+describe('decomposeGap', () => {
+  const anchor = { eurAmount: 15560.72, rate: 12981.53 / 15560.72 };
+  const currentRate = 11647.90 / 13925.40;
+
+  it('splits the live gap into revaluation, rate drift and unmatched, and they add up', () => {
+    // The real case: Wise EUR 13,925.40 at 0.836450 = £11,647.90 against a YNAB
+    // cleared balance of £11,700.65 -> gap -£52.75, after the 7 Nov
+    // reconciliation (EUR 15,560.72 @ 0.83425 = £12,981.53).
+    const rows: PeriodRow[] = PERIOD_ROWS_2026_11_07_TO_2026_12_14.map((r, i) => ({
+      id: String(i),
+      date: r.date,
+      gbp: r.gbp,
+      eur: r.eur,
+      payee: null,
+    }));
+    const result = decomposeGap({ gapGbp: -52.75, currentRate, anchor, rows });
+
+    expect(result.fxRevalGbp).toBeCloseTo(34.23, 1);
+    expect(result.rateDriftGbp).toBeCloseTo(0.47, 1);
+    expect(result.unmatchedGbp).toBeCloseTo(-87.46, 1);
+    // The three parts always add up to the gap.
+    expect(
+      (result.fxRevalGbp ?? 0) + result.rateDriftGbp + result.unmatchedGbp,
+    ).toBeCloseTo(-52.75, 6);
+    // One row in the period (the 27 Nov Google One charge) was booked without
+    // an EUR amount, so it cannot be re-valued and is listed instead.
+    expect(result.unpricedRows).toEqual([
+      { date: '2026-11-27', gbp: -9.99, payee: null },
+    ]);
+  });
+
+  it('carries a row with no EUR amount at face value and lists it', () => {
+    const rows: PeriodRow[] = [
+      { id: '1', date: '2026-11-27', gbp: -9.99, eur: null, payee: 'Google One' },
+    ];
+    const result = decomposeGap({ gapGbp: -1.00, currentRate, anchor, rows });
+    expect(result.rateDriftGbp).toBe(0);
+    expect(result.unpricedRows).toEqual([{ date: '2026-11-27', gbp: -9.99, payee: 'Google One' }]);
+    expect(result.pricedRowCount).toBe(0);
+  });
+
+  it('has no revaluation without an anchor, and says so', () => {
+    const result = decomposeGap({ gapGbp: -52.75, currentRate, anchor: null, rows: [] });
+    expect(result.hasAnchor).toBe(false);
+    expect(result.fxRevalGbp).toBeNull();
+    expect(result.unmatchedGbp).toBeCloseTo(-52.75, 6);
+  });
+
+  it('never reports an unmatched figure that contradicts the gap', () => {
+    // Regression: the old model reported "£104.64 (198%) unexplained" for a
+    // £52.75 gap, which is impossible. The three parts now always add up.
+    const rows: PeriodRow[] = [];
+    const result = decomposeGap({ gapGbp: -52.75, currentRate, anchor, rows });
+    expect(
+      (result.fxRevalGbp ?? 0) + result.rateDriftGbp + result.unmatchedGbp,
+    ).toBeCloseTo(-52.75, 6);
+  });
+});
 
 describe('computeInterestGbp', () => {
   it('matches manual calculation: 1000 EUR, 1.8%, 30 days, rate 0.85', () => {
@@ -13,60 +185,5 @@ describe('computeInterestGbp', () => {
     // interestGbp = interestEur * 0.85 = 1.25753...  -> rounds to 1.26
     const result = computeInterestGbp(1000, 1.8, 30, 0.85);
     expect(result).toBeCloseTo(1.26, 2);
-  });
-});
-
-describe('computeFxImpactGbp', () => {
-  it('returns null when historicalRate is null', () => {
-    expect(computeFxImpactGbp(5000, 0.85185, null)).toBeNull();
-  });
-
-  it('matches 5000 * (0.85185 - 0.86495) when historicalRate is provided', () => {
-    const expected = 5000 * (0.85185 - 0.86495);
-    expect(computeFxImpactGbp(5000, 0.85185, 0.86495)).toBeCloseTo(expected, 10);
-  });
-});
-
-describe('computeExplainedPct', () => {
-  it('interestGbp=20, fxImpactGbp=-80, gap=-100 -> 60 (FX loss dominates, interest offsets part of it)', () => {
-    expect(computeExplainedPct(20, -80, -100)).toBe(60);
-  });
-
-  it('interestGbp=10, fxImpactGbp=-110, gap=-100 -> 100 (fully explained: FX loss + interest offset match the gap exactly)', () => {
-    expect(computeExplainedPct(10, -110, -100)).toBe(100);
-  });
-
-  it('interestGbp=10.54, fxImpactGbp=-173.03, gap=-257.88 -> ~63 (real case: FX+interest cover most but not all of the gap)', () => {
-    expect(computeExplainedPct(10.54, -173.03, -257.88)).toBeCloseTo(63.0, 1);
-  });
-
-  it('interestGbp=50, fxImpactGbp=null, gap=-100 -> -50 (interest alone points the WRONG way for a negative gap; never explains it)', () => {
-    expect(computeExplainedPct(50, null, -100)).toBe(-50);
-  });
-
-  it('interestGbp=50, fxImpactGbp=30, gap=-100 -> -80 (both positive contributors contradict a negative gap; must not read as "explained")', () => {
-    expect(computeExplainedPct(50, 30, -100)).toBe(-80);
-  });
-});
-
-describe('isWithinReconcileBand', () => {
-  it('84.99 -> false', () => {
-    expect(isWithinReconcileBand(84.99)).toBe(false);
-  });
-
-  it('85 -> true (boundary)', () => {
-    expect(isWithinReconcileBand(85)).toBe(true);
-  });
-
-  it('115 -> true (boundary)', () => {
-    expect(isWithinReconcileBand(115)).toBe(true);
-  });
-
-  it('115.01 -> false', () => {
-    expect(isWithinReconcileBand(115.01)).toBe(false);
-  });
-
-  it('100 -> true', () => {
-    expect(isWithinReconcileBand(100)).toBe(true);
   });
 });
