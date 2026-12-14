@@ -73,12 +73,10 @@ export interface ReconciliationStatus {
   lastNote: string | null;
   lastGapGbp: number | null;
   lastUnmatchedGbp: number | null;
-  accruedInterestGbp: number | null;   // informational only - never an explanation
 }
 
 export interface ReconciliationResult {
   adjustmentGbp: number;
-  interestGbp: number;             // informational only
   transactionsReconciled: number;
   memo: string;
   breakdown: {
@@ -215,16 +213,6 @@ export function buildReconMemo(input: {
 }
 
 // ------------------------------------------------------------ computations
-
-export function computeInterestGbp(
-  wiseEurBalance: number,
-  interestRatePct: number,
-  days: number,
-  eurGbpRate: number,
-): number {
-  const interestEur = wiseEurBalance * (interestRatePct / 100) * (days / 365);
-  return Math.round(interestEur * eurGbpRate * 100) / 100;
-}
 
 /**
  * Pulls the EUR amount out of a YNAB memo. The app writes EUR amounts (and
@@ -441,10 +429,6 @@ export async function getReconciliationStatus(): Promise<ReconciliationStatus> {
   const historicalRate = historicalRateResult?.rate ?? null;
   const historicalRateDate = historicalRateResult?.time ?? null;
 
-  const accruedInterestGbp = daysSinceLastRecon !== null
-    ? computeInterestGbp(wiseEurBalance, 1.8, daysSinceLastRecon, eurGbpRate)
-    : null;
-
   return {
     wiseEurBalance,
     eurGbpRate,
@@ -467,14 +451,12 @@ export async function getReconciliationStatus(): Promise<ReconciliationStatus> {
     lastNote: parsed?.note ?? null,
     lastGapGbp: parsed?.gapGbp ?? null,
     lastUnmatchedGbp: parsed?.unmatchedGbp ?? null,
-    accruedInterestGbp,
   };
 }
 
 // ------------------------------------------------------------------- apply
 
 export async function applyReconciliation(
-  interestRatePct: number,
   note?: string | null,
 ): Promise<ReconciliationResult> {
   const ynabToken = await getSetting('YNAB_ACCESS_TOKEN');
@@ -487,9 +469,6 @@ export async function applyReconciliation(
   if (status.gap === 0) {
     throw new Error('No gap to reconcile — YNAB already matches Wise.');
   }
-
-  const days = status.daysSinceLastRecon ?? 30;
-  const interestGbp = computeInterestGbp(status.wiseEurBalance, interestRatePct, days, status.eurGbpRate);
 
   // The anchor for the NEXT reconciliation is the state we are creating now:
   // Wise's EUR balance and rate today, and the YNAB balance once the
@@ -549,7 +528,6 @@ export async function applyReconciliation(
 
   return {
     adjustmentGbp: status.gap,
-    interestGbp,
     transactionsReconciled,
     memo,
     breakdown: {

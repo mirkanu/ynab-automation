@@ -17,7 +17,7 @@ export async function GET(_req: NextRequest) {
   }
 }
 
-// POST { interestRate?: number, note?: string } → apply reconciliation
+// POST { note?: string } → apply reconciliation
 //
 // The gap is no longer gated behind a band check: a gap of any size can be
 // reconciled, and the memo records the gap and its breakdown so the next
@@ -26,17 +26,10 @@ export async function POST(req: NextRequest) {
   const session = await getAdminSession();
   if (!session.isLoggedIn) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  let interestRate = 1.8;
   let note: string | null = null;
 
   try {
-    const body = await req.json() as { interestRate?: unknown; note?: unknown };
-    if (body.interestRate !== undefined) {
-      if (typeof body.interestRate !== 'number' || body.interestRate < 0 || body.interestRate > 100) {
-        return NextResponse.json({ error: 'interestRate must be a number between 0 and 100' }, { status: 400 });
-      }
-      interestRate = body.interestRate;
-    }
+    const body = await req.json() as { note?: unknown };
     if (body.note !== undefined && body.note !== null) {
       if (typeof body.note !== 'string') {
         return NextResponse.json({ error: 'note must be a string' }, { status: 400 });
@@ -48,7 +41,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const result = await applyReconciliation(interestRate, note);
+    const result = await applyReconciliation(note);
 
     await saveSettings({
       LAST_RUN_RECONCILIATION: JSON.stringify({

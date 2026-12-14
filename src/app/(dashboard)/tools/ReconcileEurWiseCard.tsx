@@ -28,12 +28,10 @@ interface ReconciliationStatus {
   lastNote:               string | null;
   lastGapGbp:             number | null;
   lastUnmatchedGbp:       number | null;
-  accruedInterestGbp:     number | null;
 }
 
 interface ReconciliationResult {
   adjustmentGbp:          number;
-  interestGbp:            number;
   transactionsReconciled: number;
   memo:                   string;
   breakdown: {
@@ -113,11 +111,8 @@ export default function ReconcileEurWiseCard() {
   const [status, setStatus]     = useState<Status>('idle');
   const [data, setData]         = useState<ReconciliationStatus | null>(null);
   const [result, setResult]     = useState<ReconciliationResult | null>(null);
-  const [interestRate, setInterestRate] = useState('1.80');
   const [note, setNote]         = useState('');
   const [errorMsg, setError]    = useState('');
-
-  const rate = parseFloat(interestRate) || 0;
 
   async function handleFetch() {
     setStatus('loading');
@@ -142,7 +137,7 @@ export default function ReconcileEurWiseCard() {
       const res  = await fetch('/api/tools/reconcile-eur-wise', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ interestRate: rate, note: note.trim() || undefined }),
+        body: JSON.stringify({ note: note.trim() || undefined }),
       });
       const json = await res.json() as ReconciliationResult & { error?: string };
       if (!res.ok || json.error) { setError(json.error ?? `HTTP ${res.status}`); setStatus('error'); return; }
@@ -299,31 +294,6 @@ export default function ReconcileEurWiseCard() {
       {/* Inputs */}
       {data && status !== 'done' && (
         <>
-          <div style={S.inputRow}>
-            <label style={{ fontSize: '0.875rem', color: '#374151' }}>
-              Current Wise EUR interest rate:
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              max="100"
-              value={interestRate}
-              onChange={e => setInterestRate(e.target.value)}
-              style={S.input}
-            />
-            <span style={{ fontSize: '0.875rem', color: '#374151' }}>% per year</span>
-          </div>
-
-          {data.accruedInterestGbp !== null && (
-            <p style={{ ...S.desc, marginTop: '-0.5rem', marginBottom: '0.75rem' }}>
-              Accrued interest over {data.daysSinceLastRecon} days ≈{' '}
-              <strong>£{fmt(data.accruedInterestGbp)}</strong> — informational only. Wise now pays
-              interest as a visible transaction, so it is already in both balances and explains
-              nothing about the gap.
-            </p>
-          )}
-
           <div style={{ marginBottom: '1rem' }}>
             <label style={{ fontSize: '0.875rem', color: '#374151', display: 'block', marginBottom: '0.35rem' }}>
               Note for next time (written into the reconciliation memo):
