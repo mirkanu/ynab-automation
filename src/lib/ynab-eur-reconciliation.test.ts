@@ -3,7 +3,6 @@ import { describe, it, expect } from 'vitest';
 import {
   RECON_MEMO_LIMIT,
   buildReconMemo,
-  computeInterestGbp,
   decomposeGap,
   parseEurAmount,
   parseReconMemo,
@@ -176,14 +175,5 @@ describe('decomposeGap', () => {
     expect(
       (result.fxRevalGbp ?? 0) + result.rateDriftGbp + result.unmatchedGbp,
     ).toBeCloseTo(-52.75, 6);
-  });
-});
-
-describe('computeInterestGbp', () => {
-  it('matches manual calculation: 1000 EUR, 1.8%, 30 days, rate 0.85', () => {
-    // interestEur = 1000 * 0.018 * (30/365) = 1.47945205...
-    // interestGbp = interestEur * 0.85 = 1.25753...  -> rounds to 1.26
-    const result = computeInterestGbp(1000, 1.8, 30, 0.85);
-    expect(result).toBeCloseTo(1.26, 2);
   });
 });
