@@ -1,0 +1,30 @@
+schema: spec-driven
+
+# Project context.
+#
+# This reaches every proposal the agent writes.
+
+context: |
+  ## What this is
+
+  YNAB automation. The working tree is currently empty apart from
+  `openspec/` — this project has no source code on this box yet, and no
+  GSD planning history either.
+
+  ## Before proposing anything
+
+  - Establish the shape of the work first. There is no existing code to
+    conform to, so the conventions section below is a starting point rather
+    than a description of what is already there.
+  - YNAB's API is budget-scoped and rate-limited. A proposal that does not
+    say how it handles the token refresh, the 429 behaviour, or the
+    read-only-versus-write distinction is incomplete.
+  - Never write a YNAB personal access token into a file that could be
+    committed, and never put one in a command line. Credentials on this box
+    are read through the `secret` wrapper, which prints nothing.
+
+  ## Conventions
+
+  - If there is no existing convention to follow: double quotes, 2-space
+    indent, semicolons, trailing commas — the defaults used across this
+    box's other projects.
