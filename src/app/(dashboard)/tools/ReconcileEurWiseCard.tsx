@@ -59,6 +59,10 @@ const S = {
     padding: '1.5rem',
     boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
     marginBottom: '1.5rem',
+    // A card that runs the full width of a large screen is hard to read: the
+    // label/value pairs fly apart and the prose stretches to 150 characters
+    // per line. Cap it at a comfortable measure.
+    maxWidth: '54rem',
   },
   title: { fontSize: '1.25rem', fontWeight: 700 as const, color: '#111827', margin: '0 0 0.25rem' },
   desc:  { fontSize: '0.8125rem', color: '#6b7280', margin: '0 0 1.25rem', lineHeight: 1.5 },
@@ -81,18 +85,22 @@ const S = {
   errorBox: {
     fontSize: '0.8125rem', color: '#dc2626', backgroundColor: '#fef2f2',
     border: '1px solid #fecaca', borderRadius: '6px', padding: '0.75rem 1rem', marginTop: '1rem',
+    maxWidth: '44rem',
   },
   warningBox: {
     fontSize: '0.8125rem', color: '#92400e', backgroundColor: '#fffbeb',
     border: '1px solid #fde68a', borderRadius: '6px', padding: '0.75rem 1rem', marginTop: '1rem',
+    maxWidth: '44rem',
   },
   successBox: {
     backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0',
     borderRadius: '8px', padding: '1rem', color: '#166534', marginTop: '1rem',
+    maxWidth: '44rem',
   },
   infoBox: {
     fontSize: '0.8125rem', color: '#1e40af', backgroundColor: '#eff6ff',
     border: '1px solid #bfdbfe', borderRadius: '8px', padding: '0.875rem 1rem', marginTop: '1rem',
+    maxWidth: '44rem',
   },
   inputRow: { display: 'flex' as const, alignItems: 'center', gap: '0.5rem', margin: '1rem 0' },
   input: {

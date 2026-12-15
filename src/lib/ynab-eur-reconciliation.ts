@@ -8,6 +8,15 @@ const WISE_PROFILE_ID     = '289679';
 export const RECON_MEMO_LIMIT = 200;
 
 /**
+ * The marker the currency converter honours to leave a row alone. A
+ * reconciliation entry is a GBP adjustment, not a EUR amount to convert, so it
+ * has to carry the marker or the converter rewrites its amount and the
+ * reconciliation stops tying out. This is the same dialect the converter's own
+ * reconciliation entries use.
+ */
+export const SKIP_MARKER = ' (skipped)';
+
+/**
  * The reconciliation memo is the durable record of a reconciliation. The app
  * writes it, and reads it back at the start of the next reconciliation to
  * recover the anchor (Wise EUR balance, rate and YNAB balance at that moment)
@@ -137,7 +146,8 @@ export function parseReconMemo(memo: string | null | undefined): ParsedReconMemo
     const fxRevalGbp = num(new RegExp(`\\bfx\\s+${NUM}`, 'i').exec(text)?.[1]);
     const rateDriftGbp = num(new RegExp(`\\bdrift\\s+${NUM}`, 'i').exec(text)?.[1]);
     const unmatchedGbp = num(new RegExp(`\\bunmatched\\s+${NUM}`, 'i').exec(text)?.[1]);
-    const note = /note:\s*(.*)$/i.exec(text)?.[1]?.trim() || null;
+    const rawNote = /note:\s*(.*)$/i.exec(text)?.[1]?.trim() || null;
+    const note = rawNote ? rawNote.replace(/\s*\(skipped\)\s*$/i, '').trim() || null : null;
     const anchorMatch = /anchor\s+(\d{4}-\d{2}-\d{2})\s+([\d.]+)@([\d.]+)=([\d.]+)/i.exec(text);
     let anchor: ReconAnchor | null = null;
     if (anchorMatch) {
@@ -191,25 +201,21 @@ export function buildReconMemo(input: {
       `anchor ${input.anchor.date} ${money(input.anchor.eurAmount)}@${rate6(input.anchor.rate)}=${money(input.anchor.gbpAmount)}`,
     );
   }
-  let memo = parts.join(' | ');
+  const head = parts.join(' | ');
   const note = (input.note ?? '').trim();
+  let memo = head;
   if (note) {
-    const withNote = `${memo} | note: ${note}`;
-    if (withNote.length <= RECON_MEMO_LIMIT) {
-      memo = withNote;
-    } else {
-      // Keep the note, drop anything that can be recomputed instead.
-      const shortMemo = parts
-        .filter(p => !p.startsWith('drift ') && !p.startsWith('unmatched '))
-        .join(' | ');
-      const room = RECON_MEMO_LIMIT - shortMemo.length - ' | note: '.length;
-      if (room > 8) {
-        memo = `${shortMemo} | note: ${note.slice(0, room)}`;
-      }
+    const room = RECON_MEMO_LIMIT - head.length - SKIP_MARKER.length - ' | note: '.length;
+    if (room >= 12) {
+      // The note is truncated rather than the breakdown: the breakdown is what
+      // the next reconciliation reads back.
+      memo = `${head} | note: ${note.slice(0, room)}`;
     }
   }
-  if (memo.length > RECON_MEMO_LIMIT) memo = memo.slice(0, RECON_MEMO_LIMIT - 1) + '…';
-  return memo;
+  if (memo.length + SKIP_MARKER.length > RECON_MEMO_LIMIT) {
+    memo = memo.slice(0, RECON_MEMO_LIMIT - SKIP_MARKER.length - 1) + '…';
+  }
+  return `${memo}${SKIP_MARKER}`;
 }
 
 // ------------------------------------------------------------ computations

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 
 import {
   RECON_MEMO_LIMIT,
+  SKIP_MARKER,
   buildReconMemo,
   decomposeGap,
   parseEurAmount,
@@ -87,6 +88,39 @@ describe('buildReconMemo', () => {
     expect(memo.length).toBeLessThanOrEqual(RECON_MEMO_LIMIT);
   });
 
+  it('ends with the skip marker so the currency converter leaves the row alone', () => {
+    const memo = buildReconMemo({
+      date: '2026-12-15',
+      gapGbp: 40.51,
+      fxRevalGbp: 38.9,
+      rateDriftGbp: -0.02,
+      unmatchedGbp: 1.63,
+      anchor: { date: '2026-12-15', eurAmount: 13925.4, gbpAmount: 11652.08, rate: 0.83675 },
+      note: null,
+    });
+    expect(memo.endsWith(SKIP_MARKER)).toBe(true);
+    expect(memo).toBe(
+      'EUR recon 2026-12-15 | gap 40.51 GBP | fx 38.90 | drift -0.02 | unmatched 1.63'
+      + ' | anchor 2026-12-15 13925.40@0.83675=11652.08 (skipped)',
+    );
+  });
+
+  it('keeps the breakdown when the note does not fit, and truncates the note', () => {
+    const memo = buildReconMemo({
+      date: '2026-12-15',
+      gapGbp: 40.51,
+      fxRevalGbp: 38.9,
+      rateDriftGbp: -0.02,
+      unmatchedGbp: 1.63,
+      anchor: { date: '2026-12-15', eurAmount: 13925.4, gbpAmount: 11652.08, rate: 0.83675 },
+      note: 'x'.repeat(200),
+    });
+    expect(memo.length).toBeLessThanOrEqual(RECON_MEMO_LIMIT);
+    expect(memo).toContain('unmatched 1.63');
+    expect(memo).toContain('anchor 2026-12-15');
+    expect(memo.endsWith(SKIP_MARKER)).toBe(true);
+  });
+
   it('stays inside the memo limit with a long note', () => {
     const memo = buildReconMemo({
       date: '2026-12-14',
@@ -116,6 +150,7 @@ describe('buildReconMemo', () => {
     expect(parsed?.anchor?.eurAmount).toBeCloseTo(15560.72, 6);
     expect(parsed?.anchor?.rate).toBeCloseTo(0.83425, 6);
     expect(parsed?.note).toBe('pending eBay');
+    expect(memo.endsWith(SKIP_MARKER)).toBe(true);
   });
 });
 
