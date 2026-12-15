@@ -315,6 +315,20 @@ ${contentForNotification}
 
     const parsed = parseResult.order;
 
+    // What the parser produced, for the activity log. `amountCorrectedFrom` is
+    // present only when the parsed amount was wrong and the amount check in
+    // lib/order-amount.ts corrected it — a decimal point the parser dropped.
+    const parseResultFields = {
+      retailer: parsed.retailer,
+      amount: parsed.amount,
+      date: parsed.date,
+      currency: parsed.currency,
+      description: parsed.description,
+      ...(parsed.amountCorrectedFrom !== undefined
+        ? { amountCorrectedFrom: parsed.amountCorrectedFrom }
+        : {}),
+    };
+
     // Step 6a: Reject unusable amounts (e.g. shipping/dispatch emails with no price shown,
     // which Claude may extract as amount: 0). Zero and NaN both pass `typeof === 'number'`
     // in parseOrderEmail's validation, so this guard catches what that check misses.
@@ -342,13 +356,7 @@ ${contentForNotification}
         sender: sender ?? undefined,
         subject: subject ?? undefined,
         rawBody: html || undefined,
-        parseResult: {
-          retailer: parsed.retailer,
-          amount: parsed.amount,
-          date: parsed.date,
-          currency: parsed.currency,
-          description: parsed.description,
-        },
+        parseResult: { ...parseResultFields },
         errorType: 'invalid_amount',
         errorMessage: `Parsed amount ${parsed.amount} is not usable (<= 0 or NaN)`,
       });
@@ -374,13 +382,7 @@ ${contentForNotification}
           subject: subject ?? undefined,
           rawBody: html || undefined,
           orderNumber,
-          parseResult: {
-            retailer: parsed.retailer,
-            amount: parsed.amount,
-            date: parsed.date,
-            currency: parsed.currency,
-            description: parsed.description,
-          },
+          parseResult: { ...parseResultFields },
         });
         return NextResponse.json({ received: true }, { status: 200 });
       }
@@ -409,13 +411,7 @@ ${contentForNotification}
         subject: subject ?? undefined,
         rawBody: html || undefined,
         orderNumber,
-        parseResult: {
-          retailer: parsed.retailer,
-          amount: parsed.amount,
-          date: parsed.date,
-          currency: parsed.currency,
-          description: parsed.description,
-        },
+        parseResult: { ...parseResultFields },
         ynabResult: {
           transactionId: '(test — not created)',
           amount: Math.round(parsed.amount * 1000) * -1,
@@ -451,13 +447,7 @@ ${contentForNotification}
         subject: subject ?? undefined,
         rawBody: html || undefined,
         orderNumber,
-        parseResult: {
-          retailer: parsed.retailer,
-          amount: parsed.amount,
-          date: parsed.date,
-          currency: parsed.currency,
-          description: parsed.description,
-        },
+        parseResult: { ...parseResultFields },
         ynabResult: {
           transactionId,
           amount: Math.round(parsed.amount * 1000) * -1,
@@ -489,13 +479,7 @@ ${contentForNotification}
         sender: sender ?? undefined,
         subject: subject ?? undefined,
         rawBody: html || undefined,
-        parseResult: {
-          retailer: parsed.retailer,
-          amount: parsed.amount,
-          date: parsed.date,
-          currency: parsed.currency,
-          description: parsed.description,
-        },
+        parseResult: { ...parseResultFields },
         errorType: 'ynab_api_error',
         errorMessage: ynabErr instanceof Error ? ynabErr.message : String(ynabErr),
       });

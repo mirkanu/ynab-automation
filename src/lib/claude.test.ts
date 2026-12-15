@@ -458,3 +458,34 @@ describe('parseOrderEmail — provider=anthropic', () => {
     expect(result.detail).toBe('no text block in Anthropic response');
   });
 });
+
+describe('parseOrderEmail — amount correction against the email text', () => {
+  // On 2026-12-11 a £3.34 order became a £334.00 transaction and on 2026-12-13
+  // a £12.65 order became £1,265.00: the price was split across <sup>
+  // elements, so the model was shown "£334" and reported it faithfully.
+
+  const splitPriceHtml = `
+    <html><body>
+      <p>Dispatched: 2 'by Amazon Super Absorbent Kitchen Roll'</p>
+      <span style="font-size:18px"><sup style="font-size:10px">£</sup>3<sup style="font-size:10px">34</sup></span>
+    </body></html>
+  `;
+
+  it('corrects an amount that lost its decimal point', async () => {
+    mockFetch.mockResolvedValueOnce(minimaxResponse('{"amount": 334, "description": "2 x Kitchen Roll", "retailer": "Amazon", "currency": "GBP", "date": "2026-12-11"}'));
+
+    const order = expectOrder(await parseOrderEmail(splitPriceHtml, 'Alice'));
+
+    expect(order.amount).toBe(3.34);
+    expect(order.amountCorrectedFrom).toBe(334);
+  });
+
+  it('leaves a correct amount alone', async () => {
+    mockFetch.mockResolvedValueOnce(minimaxResponse('{"amount": 3.34, "description": "2 x Kitchen Roll", "retailer": "Amazon", "currency": "GBP", "date": "2026-12-11"}'));
+
+    const order = expectOrder(await parseOrderEmail(splitPriceHtml, 'Alice'));
+
+    expect(order.amount).toBe(3.34);
+    expect(order.amountCorrectedFrom).toBeUndefined();
+  });
+});

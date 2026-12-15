@@ -8,6 +8,7 @@
 
 import { getSetting } from '@/lib/settings'
 import { htmlToPlainText } from '@/lib/html-text'
+import { reconcileAmount } from '@/lib/order-amount'
 
 const MINIMAX_API_URL = 'https://api.minimax.io/v1/chat/completions'
 const MINIMAX_MODEL = 'MiniMax-M3'
@@ -23,6 +24,9 @@ export interface ParsedOrder {
   currency: string;     // "EUR" if amount is exclusively in Euro with no GBP conversion, otherwise "GBP"
   date: string;         // Order date in YYYY-MM-DD format, or today's date if not found in email
   customNote?: string;  // Optional free-text note the forwarder typed at the very top of the email body
+  // Set when the parsed amount was corrected against the prices visible in the
+  // email — a decimal point the parser dropped. See lib/order-amount.ts.
+  amountCorrectedFrom?: number;
 }
 
 /**
@@ -54,8 +58,7 @@ export type ParseResult = ParseSuccess | ParseFailure
 // The prompt carries the VISIBLE TEXT of the email, not its raw HTML: the raw body
 // is ~119 KB (≈33k prompt tokens) of which only ~1.3 KB is content, and sending the
 // raw body is what exhausted the MiniMax token plan.
-function buildExtractionPrompt(html: string, referenceDate?: string): string {
-  const text = htmlToPlainText(html)
+function buildExtractionPrompt(text: string, referenceDate?: string): string {
   // Many retailer emails (Amazon included) contain no date anywhere in the body, so the
   // model falls back to the date we give it here. That must be the date the EMAIL ARRIVED,
   // not the date the code happens to be running: a deferred retry parses hours or days
@@ -120,6 +123,35 @@ function parseAndValidate(rawText: string): ParsedOrder | null {
 }
 
 /**
+ * Applies the amount check that the LLM cannot do for itself.
+ *
+ * The email text is the record of what was actually charged. When the parsed
+ * amount is exactly one hundred times a price visible in that text, the parser
+ * dropped a decimal point — which is how a £3.34 order became £334.00 on
+ * 2026-12-11. The visible price wins.
+ *
+ * @param order - The order as the LLM parsed it
+ * @param text - The plain text of the email body
+ * @returns The order, with the amount corrected if it was wrong
+ */
+function finaliseOrder(order: ParsedOrder, text: string): ParsedOrder {
+  const reconciliation = reconcileAmount(order.amount, text)
+  if (!reconciliation.corrected) return order
+
+  console.warn(
+    `Corrected parsed amount ${order.amount} → ${reconciliation.amount}: ` +
+      `the parser dropped a decimal point (amounts visible in the email: ` +
+      `${reconciliation.visibleAmounts.join(', ')})`,
+  )
+
+  return {
+    ...order,
+    amount: reconciliation.amount,
+    amountCorrectedFrom: order.amount,
+  }
+}
+
+/**
  * Calls the configured LLM provider (LLM_PROVIDER setting) to extract order
  * amount, item description, and retailer name from an order confirmation email
  * HTML body.
@@ -141,6 +173,11 @@ export async function parseOrderEmail(
   referenceDate?: string,
 ): Promise<ParseResult> {
   try {
+    // The plain text is what the model is asked to read, and it is also the
+    // record of what the email actually charged — the amount check below
+    // compares the parsed amount against it.
+    const text = htmlToPlainText(html)
+
     // Read provider choice from DB. Default to "minimax" to preserve existing
     // behavior for installs that pre-date the provider selector.
     const provider = ((await getSetting('LLM_PROVIDER')) ?? 'minimax').toLowerCase()
@@ -175,7 +212,7 @@ export async function parseOrderEmail(
           system:
             'You are a data extraction assistant. Extract order information from order confirmation emails from any retailer. Return ONLY valid JSON with no markdown, no explanation.',
           messages: [
-            { role: 'user', content: buildExtractionPrompt(html, referenceDate) },
+            { role: 'user', content: buildExtractionPrompt(text, referenceDate) },
           ],
         }),
       })
@@ -219,7 +256,7 @@ export async function parseOrderEmail(
           detail: 'LLM response was not valid order JSON',
         }
       }
-      return { ok: true, order: parsed }
+      return { ok: true, order: finaliseOrder(parsed, text) }
     }
 
     // Default / "minimax" path — preserves the pre-selector behavior byte-for-byte
@@ -254,7 +291,7 @@ export async function parseOrderEmail(
           },
           {
             role: 'user',
-            content: buildExtractionPrompt(html, referenceDate),
+            content: buildExtractionPrompt(text, referenceDate),
           },
         ],
       }),
@@ -298,7 +335,7 @@ export async function parseOrderEmail(
         detail: 'LLM response was not valid order JSON',
       }
     }
-    return { ok: true, order: parsed }
+    return { ok: true, order: finaliseOrder(parsed, text) }
   } catch (err) {
     // Any failure (network error, JSON parse error) → report it as an API error
     console.error('parseOrderEmail error:', err)

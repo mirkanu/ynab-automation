@@ -125,3 +125,64 @@ describe('htmlToPlainText', () => {
     expect(htmlToPlainText('')).toBe('');
   });
 });
+
+describe('htmlToPlainText — prices split across <sup> elements', () => {
+  // Amazon renders a price as the currency symbol, the whole units and the
+  // pence, each in its own <sup>. Stripping the tags concatenated them into
+  // "£334", which is how a £3.34 order became a £334.00 transaction on
+  // 2026-12-11 and a £12.65 order became £1,265.00 on 2026-12-13.
+
+  it('puts the decimal point back when the symbol is in its own <sup>', () => {
+    const html =
+      '<html><body><span style="font-size:18px"><sup style="font-size:10px">£</sup>3' +
+      '<sup style="font-size:10px">34</sup></span></body></html>';
+
+    const result = htmlToPlainText(html);
+
+    expect(result).toContain('£3.34');
+    expect(result).not.toContain('£334');
+  });
+
+  it('puts the decimal point back when the symbol and units share a <sup>', () => {
+    const html =
+      '<html><body><sup style="font-size:10px">£12</sup><sup style="font-size:10px">65</sup></body></html>';
+
+    const result = htmlToPlainText(html);
+
+    expect(result).toContain('£12.65');
+    expect(result).not.toContain('£1265');
+  });
+
+  it('puts the decimal point back when the symbol is plain text', () => {
+    const html = '<html><body><span>£3<sup>34</sup></span></body></html>';
+
+    const result = htmlToPlainText(html);
+
+    expect(result).toContain('£3.34');
+  });
+
+  it('handles a price of less than a pound', () => {
+    const html = '<html><body><sup>£</sup>0<sup>05</sup></body></html>';
+
+    const result = htmlToPlainText(html);
+
+    expect(result).toContain('£0.05');
+  });
+
+  it('leaves a price that is already written with a decimal point alone', () => {
+    const html = '<html><body><span>£3.34</span></body></html>';
+
+    const result = htmlToPlainText(html);
+
+    expect(result).toContain('£3.34');
+    expect(result).not.toContain('£3.34.');
+  });
+
+  it('leaves ordinary superscripts alone', () => {
+    const html = '<html><body><p>3 m<sup>2</sup> of space</p></body></html>';
+
+    const result = htmlToPlainText(html);
+
+    expect(result).toContain('3 m2 of space');
+  });
+});
