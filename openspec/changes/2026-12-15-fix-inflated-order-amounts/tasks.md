@@ -39,3 +39,5 @@
 - [x] 6.4 Type-check and run the whole suite. Verify: `tsc --noEmit` is clean and 315 tests pass.
 - [x] 6.5 Commit, push and deploy. Verify: commit `2e23591` on `master`, the container rebuilt, and `https://ynab.gsdlabs.dev/api/webhook` answers 200.
 - [x] 6.6 Record the outcome on the tracker issue. Verify: the comment names the measured before-and-after state.
+- [x] 6.7 Prove the fix end to end against the deployed container, not only the test suite. Verify: a synthetic order email with the price split across `<sup>` elements, posted to the live webhook with `TEST_MODE` on, is logged with `amount: 3.34` and `amount: -3340` milliunits on `Wise (GBP)`; `TEST_MODE` is set back to `false` afterwards.
+- [x] 6.8 Keep the OpenSpec root with the code it describes. Verify: `openspec/` is committed in `mirkanu/ynab-automation` (commit `cd9fc01`).
