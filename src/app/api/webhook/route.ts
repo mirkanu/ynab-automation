@@ -8,12 +8,9 @@ import {
   extractOrderNumber,
   isNonPricedTrackingSubject,
   extractHtmlFromRawMime,
-  classifyAmazonEmail,
-  isAmazonSender,
 } from '@/lib/email';
 import { parseOrderEmail } from '@/lib/claude';
-import { htmlToPlainText } from '@/lib/html-text';
-import { extractOrderTotal } from '@/lib/order-amount';
+import { treatEmail } from '@/lib/email-treatment';
 import {
   createYnabTransaction,
   findUnmatchedImport,
@@ -278,68 +275,42 @@ ${contentForNotification}
       return NextResponse.json({ received: true }, { status: 200 });
     }
 
-    // Step 5c: Classify the Amazon email before the model is called.
+    // Step 5c: Decide whether this email is an order, before the model is called.
     //
     // An Amazon shipment notice ("Dispatched:", "Out for delivery:", "Delivered:") shows the
     // price of one item in a delivery that may hold several, and never an order total. A
     // Subscribe & Save notice announces a delivery and its price BEFORE the charge is made.
     // Neither is an order, so neither writes a transaction, and neither wakes the operator:
     // a charge the bank has already imported is the record of what was spent.
-    const amazonClass = classifyAmazonEmail(subject, senderKey);
-    // The body is truncated when the inline copy is the cut-off one and fetching the
-    // whole body did not replace it. A recovered body is complete however long it is.
+    //
+    // The body is truncated when the inline copy is the cut-off one and fetching the whole
+    // body did not replace it. A recovered body is complete however long it is.
     const bodyTruncated =
       originalHtml.length >= TRUNCATED_BODY_LENGTH && html === originalHtml;
 
-    if (amazonClass === 'shipment_notice') {
-      console.log('Skipping Amazon shipment notice:', subject, 'messageId:', messageId);
+    const treatment = treatEmail({ subject, senderEmail: senderKey, html, bodyTruncated });
+
+    if (treatment.skip) {
+      console.log(
+        `Skipping email (${treatment.skip}):`,
+        subject,
+        'messageId:',
+        messageId,
+      );
       await writeActivityLog({
         messageId,
-        status: 'no_price_expected',
+        status: treatment.status,
         sender: sender ?? undefined,
         subject: subject ?? undefined,
         orderNumber: extractOrderNumber(html) ?? undefined,
+        ...(treatment.skip === 'no_total'
+          ? {
+              errorType: 'no_order_total',
+              errorMessage: 'The Amazon email states no order total',
+            }
+          : {}),
       });
       return NextResponse.json({ received: true }, { status: 200 });
-    }
-
-    if (amazonClass === 'subscription_notice') {
-      console.log('Skipping Amazon subscription notice:', subject, 'messageId:', messageId);
-      await writeActivityLog({
-        messageId,
-        status: 'subscription_notice',
-        sender: sender ?? undefined,
-        subject: subject ?? undefined,
-      });
-      return NextResponse.json({ received: true }, { status: 200 });
-    }
-
-    // Step 5d: An Amazon email that states no order total writes no transaction.
-    //
-    // The catch-all for Amazon wording this table has never seen: an email the app cannot read
-    // a total from is an email whose amount would be a guess. A body the old Pipedream path
-    // truncated is exempt — that email does state a total, the copy of it here does not, and the
-    // app has already tried to fetch the whole body.
-    if (isAmazonSender(senderKey) && !bodyTruncated) {
-      const emailText = htmlToPlainText(html);
-      if (extractOrderTotal(emailText) === null) {
-        console.log(
-          'Skipping Amazon email with no order total:',
-          subject,
-          'messageId:',
-          messageId,
-        );
-        await writeActivityLog({
-          messageId,
-          status: 'no_price_expected',
-          sender: sender ?? undefined,
-          subject: subject ?? undefined,
-          orderNumber: extractOrderNumber(html) ?? undefined,
-          errorType: 'no_order_total',
-          errorMessage: 'The Amazon email states no order total',
-        });
-        return NextResponse.json({ received: true }, { status: 200 });
-      }
     }
 
     // Step 6: Extract HTML body and parse with Claude
