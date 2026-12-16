@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { parseOrderEmail } from '@/lib/claude'
+import { treatEmail } from '@/lib/email-treatment'
 import { createYnabTransaction, getAccountName, formatMemo } from '@/lib/ynab'
 import { loadConfig, getSenderByEmail, getAccountForCurrency } from '@/lib/config'
 import { writeActivityLog } from '@/lib/activity-log'
@@ -34,10 +35,46 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  // 3. Parse email. Use the date the email ARRIVED as the "no date in the email" fallback —
+  // 3. Decide whether the email is an order at all. A stored shipment notice or
+  // subscription notice is not one, and replaying it must not write a
+  // transaction — the same decision the inbound path makes.
+  //
+  // A stored body of exactly 100,000 characters is the cut-off copy the old
+  // Pipedream path left behind: the pricing section sits after the cut.
+  const bodyTruncated = entry.rawBody.length >= 100000
+  const treatment = treatEmail({
+    subject: entry.subject ?? null,
+    senderEmail: entry.sender ?? null,
+    html: entry.rawBody,
+    bodyTruncated,
+  })
+
+  if (treatment.skip) {
+    await writeActivityLog({
+      messageId: `replay-${messageId}-${Date.now()}`,
+      status: treatment.status,
+      sender: entry.sender ?? undefined,
+      subject: `REPLAY: ${entry.subject ?? ''}`,
+      rawBody: entry.rawBody,
+      ...(treatment.skip === 'no_total'
+        ? {
+            errorType: 'no_order_total',
+            errorMessage: 'The Amazon email states no order total',
+          }
+        : {}),
+    })
+    return NextResponse.json(
+      { success: false, skipped: treatment.skip, reason: treatment.skip },
+      { status: 200 },
+    )
+  }
+
+  // 4. Parse email. Use the date the email ARRIVED as the "no date in the email" fallback —
   // a replay runs long after arrival, and "today" would date the transaction wrongly.
   const referenceDate = entry.receivedAt.toISOString().split('T')[0]
-  const parseResult = await parseOrderEmail(entry.rawBody, senderInfo.name, referenceDate)
+  const parseResult = await parseOrderEmail(entry.rawBody, senderInfo.name, referenceDate, {
+    bodyTruncated,
+  })
   if (!parseResult.ok) {
     await writeActivityLog({
       messageId: `replay-${messageId}-${Date.now()}`,
