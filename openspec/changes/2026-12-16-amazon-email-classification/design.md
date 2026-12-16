@@ -220,6 +220,27 @@ kind.
 So the "no total means no transaction" rule cannot lose a real order: every
 complete order confirmation states a total.
 
+## Verification
+
+Run against the live app on 2026-12-16, with the four real Amazon emails
+posted to the webhook:
+
+| Email | What the app did |
+|---|---|
+| `Ordered: ‘Nature's Best Multi...' and 3 more items` (Dec 12) | parsed with **£32.77** — the order total, not the £12.65 line price — and skipped as a duplicate order, because that order was already recorded |
+| `Reminder about your upcoming Subscribe & Save delivery and charge` | `subscription_notice` — no transaction, no alert |
+| `Dispatched: ‘Breathe Right, Original...’` | `no_price_expected` — no transaction, no alert |
+| `Out for delivery: ‘Breathe Right, Original...' and 2 more items` | `no_price_expected` — no transaction, no alert |
+
+The budget held **3,312 transactions and the same total before and after**, and
+no notification was sent to the operator.
+
+The live check on Emily-Kate's Breathe Right delivery (due Dec 21) has not
+happened yet: the reminders so far have announced deliveries that the card
+has not yet been charged for. When that order arrives, the check is that the
+transaction written is the amount the card was charged, and that the budget
+holds one transaction carrying a memo.
+
 ## Open Questions
 
 - Does Amazon send an order confirmation for **every** Subscribe & Save

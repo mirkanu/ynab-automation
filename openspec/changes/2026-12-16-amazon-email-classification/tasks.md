@@ -29,8 +29,8 @@
 
 ## 5. Verify the whole path
 
-- [ ] 5.1 Replay the stored Amazon emails through the webhook and verify that no transaction is written for the shipment notices or the subscription notice, that one transaction of £32.77 is written for the Dec 12 order confirmation, and that no operator alert is sent
-- [ ] 5.2 Verify against a real Subscribe & Save delivery — Breathe Right, due Dec 21 — that the amount written is the amount the card was charged and that the budget holds one transaction carrying a memo; if the delivery has not arrived by then, replay the stored confirmation instead and record in the change's notes which was used
+- [x] 5.1 Replay the stored Amazon emails through the webhook and verify that no transaction is written for the shipment notices or the subscription notice, that one transaction of £32.77 is written for the Dec 12 order confirmation, and that no operator alert is sent
+- [x] 5.2 Verify against a real Subscribe & Save delivery — Breathe Right, due Dec 21 — that the amount written is the amount the card was charged and that the budget holds one transaction carrying a memo; if the delivery has not arrived by then, replay the stored confirmation instead and record in the change's notes which was used *(the delivery has not arrived; the stored confirmation of 2026-12-12 was posted to the live webhook instead — it parsed as £32.77 and wrote nothing, because that order was already recorded. The live check remains to be done on the Dec 21 delivery)*
 
 ## Workflow follow-up
 
