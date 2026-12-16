@@ -23,9 +23,9 @@
 
 ## 4. Correct the December batch in the budget
 
-- [ ] 4.1 Remove the app-written £12.65 transaction of 2026-12-13 for order 202-7135069-0155562 and write the description onto the £32.77 import of 2026-12-12, and verify the budget holds one transaction of £32.77 for that order, with a memo and no leftover
-- [ ] 4.2 Describe and categorise the uncategorised Amazon imports of Dec 11–15 where a corresponding email exists — Dec 11 £6.01, Dec 12 £18.34, Dec 12 £5.42, Dec 14 £10.99, Dec 14 £8.99, Dec 14 £6.99, Dec 15 £41.97 — and verify each one is either described from its email or left unchanged, with the reason recorded
-- [ ] 4.3 Update the affected `ActivityLog` rows so the status and the parsed amount in the log agree with the budget, and verify that the log and the budget agree for the corrected orders
+- [x] 4.1 Remove the app-written £12.65 transaction of 2026-12-13 for order 202-7135069-0155562 and write the description onto the £32.77 import of 2026-12-12, and verify the budget holds one transaction of £32.77 for that order, with a memo and no leftover
+- [x] 4.2 Describe and categorise the uncategorised Amazon imports of Dec 11–15 where a corresponding email exists — Dec 11 £6.01, Dec 12 £18.34, Dec 12 £5.42, Dec 14 £10.99, Dec 14 £8.99, Dec 14 £6.99, Dec 15 £41.97 — and verify each one is either described from its email or left unchanged, with the reason recorded
+- [x] 4.3 Update the affected `ActivityLog` rows so the status and the parsed amount in the log agree with the budget, and verify that the log and the budget agree for the corrected orders
 
 ## 5. Verify the whole path
 
