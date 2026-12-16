@@ -6,7 +6,7 @@
 - [x] 1.2 Skip shipment notices before the model is called: log them under `no_price_expected`, write no transaction and send no operator alert, and verify that replaying the stored `Dispatched:` and `Out for delivery:` emails produces no transaction and no alert
 - [x] 1.3 Skip subscription notices (`no-reply@amazon.co.uk`) before the model is called: add the `subscription_notice` status to the activity-log status union, the dashboard label and the log filter, log the notice under it, and verify that the stored Dec 12 reminder produces no transaction and no alert
 - [x] 1.4 Add the catch-all for any Amazon email that states no order total: write nothing and raise no alert, and verify against a stored Amazon email with no price that neither a transaction nor an alert results
-- [ ] 1.5 Document the three Amazon email classes and the new log statuses in `CLAUDE.md` and `docs/`, and verify the documented classes match the table added in 1.1
+- [x] 1.5 Document the three Amazon email classes and the new log statuses in `CLAUDE.md` and `docs/`, and verify the documented classes match the table added in 1.1
 
 ## 2. Read the amount from the order total
 
