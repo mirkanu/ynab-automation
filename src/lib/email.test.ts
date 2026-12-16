@@ -15,6 +15,8 @@ import {
   extractOrderNumber,
   isNonPricedTrackingSubject,
   extractHtmlFromRawMime,
+  classifyAmazonEmail,
+  normaliseForwardedSubject,
 } from './email';
 
 // Minimal valid Pipedream payload matching PAYLOAD.md structure
@@ -315,5 +317,97 @@ describe('extractHtmlFromRawMime', () => {
     const result = await extractHtmlFromRawMime('');
     expect(result).toBeNull();
     expect(mockSimpleParser).not.toHaveBeenCalled();
+  });
+});
+
+// The nine Amazon emails Emily-Kate received for her Subscribe & Save items, as
+// they arrive: the original message for the ones Amazon sends directly, and the
+// manually forwarded copies for the ones she forwarded by hand.
+describe('classifyAmazonEmail', () => {
+  const cases: Array<{ subject: string; sender: string; expected: string }> = [
+    {
+      subject: 'Ordered: ‘Nature\'s Best Multi, Max...’ and 3 more items',
+      sender: 'auto-confirm@amazon.co.uk',
+      expected: 'order_confirmation',
+    },
+    {
+      subject: 'Fwd: Dispatched: ‘Breathe Right, Original...’',
+      sender: 'shipment-tracking@amazon.co.uk',
+      expected: 'shipment_notice',
+    },
+    {
+      subject: 'Fwd: Dispatched: ‘Breathe Right, Original...’',
+      sender: 'shipment-tracking@amazon.co.uk',
+      expected: 'shipment_notice',
+    },
+    {
+      subject: 'Fwd: Out for delivery: ‘Breathe Right, Original...’ and 2 more items',
+      sender: 'shipment-tracking@amazon.co.uk',
+      expected: 'shipment_notice',
+    },
+    {
+      subject: 'Fwd: Out for delivery: ‘Breathe Right, Original...’',
+      sender: 'shipment-tracking@amazon.co.uk',
+      expected: 'shipment_notice',
+    },
+    {
+      subject: 'Fwd: Out for delivery: ‘Nature\'s Best Multi, Max...’ and 3 more items',
+      sender: 'shipment-tracking@amazon.co.uk',
+      expected: 'shipment_notice',
+    },
+    {
+      subject: 'Delivered: "Nature\'s Best Multi, Max..." and 3 more items',
+      sender: 'order-update@amazon.co.uk',
+      expected: 'shipment_notice',
+    },
+    {
+      subject: 'Reminder about your upcoming Subscribe & Save delivery and charge',
+      sender: 'no-reply@amazon.co.uk',
+      expected: 'subscription_notice',
+    },
+    {
+      subject: 'Your new subscription',
+      sender: 'no-reply@amazon.co.uk',
+      expected: 'subscription_notice',
+    },
+  ];
+
+  it.each(cases)('classifies "$subject" as $expected', ({ subject, sender, expected }) => {
+    expect(classifyAmazonEmail(subject, sender)).toBe(expected);
+  });
+
+  it('returns null for an email from a retailer that is not Amazon', () => {
+    expect(classifyAmazonEmail('Your receipt from Nexus Mods', 'noreply@nexusmods.com')).toBeNull();
+  });
+
+  it('returns null for an Amazon order confirmation sender with an unknown subject', () => {
+    expect(classifyAmazonEmail('Something new from Amazon', 'auto-confirm@amazon.co.uk')).toBeNull();
+  });
+
+  it('returns null for a missing subject or sender', () => {
+    expect(classifyAmazonEmail(null, 'auto-confirm@amazon.co.uk')).toBeNull();
+    expect(classifyAmazonEmail('Ordered: something', null)).toBeNull();
+  });
+
+  it('matches the sender address case-insensitively', () => {
+    expect(classifyAmazonEmail('Ordered: something', 'Auto-Confirm@Amazon.co.uk')).toBe(
+      'order_confirmation',
+    );
+  });
+});
+
+describe('normaliseForwardedSubject', () => {
+  it('removes a single forwarding prefix', () => {
+    expect(normaliseForwardedSubject('Fwd: Dispatched: something')).toBe('Dispatched: something');
+  });
+
+  it('removes several prefixes in a row', () => {
+    expect(normaliseForwardedSubject('Fwd: Re: FW: Dispatched: something')).toBe(
+      'Dispatched: something',
+    );
+  });
+
+  it('leaves a subject without a prefix alone', () => {
+    expect(normaliseForwardedSubject('Dispatched: something')).toBe('Dispatched: something');
   });
 });

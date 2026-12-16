@@ -30,6 +30,8 @@ const mockExtractCategoryHint = vi.fn().mockReturnValue(null);
 const mockExtractOrderNumber = vi.fn().mockReturnValue(null);
 const mockIsNonPricedTrackingSubject = vi.fn().mockReturnValue(false);
 const mockExtractHtmlFromRawMime = vi.fn().mockResolvedValue(null);
+const mockClassifyAmazonEmail = vi.fn().mockReturnValue(null);
+const mockIsAmazonSender = vi.fn().mockReturnValue(false);
 vi.mock('@/lib/email', () => ({
   extractMessageId: mockExtractMessageId,
   extractOriginalSender: mockExtractOriginalSender,
@@ -38,6 +40,8 @@ vi.mock('@/lib/email', () => ({
   extractOrderNumber: mockExtractOrderNumber,
   isNonPricedTrackingSubject: mockIsNonPricedTrackingSubject,
   extractHtmlFromRawMime: mockExtractHtmlFromRawMime,
+  classifyAmazonEmail: mockClassifyAmazonEmail,
+  isAmazonSender: mockIsAmazonSender,
 }));
 
 const mockParseOrderEmail = vi.fn().mockResolvedValue({
@@ -55,8 +59,12 @@ vi.mock('@/lib/claude', () => ({
 }));
 
 const mockCreateYnabTransaction = vi.fn().mockResolvedValue('txn-456');
+const mockFindUnmatchedImport = vi.fn().mockResolvedValue({ matched: null, sameDayAmounts: [] });
+const mockUpdateYnabTransaction = vi.fn().mockResolvedValue(undefined);
 vi.mock('@/lib/ynab', () => ({
   createYnabTransaction: mockCreateYnabTransaction,
+  findUnmatchedImport: mockFindUnmatchedImport,
+  updateYnabTransaction: mockUpdateYnabTransaction,
   getCategories: vi.fn().mockResolvedValue([]),
   findCategory: vi.fn().mockReturnValue(null),
   getAccountName: vi.fn().mockResolvedValue('UK Current'),
@@ -449,7 +457,12 @@ describe('POST /api/webhook - htmlUrl truncation fallback', () => {
     await POST(makeRequest(webhookBody));
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(mockParseOrderEmail).toHaveBeenCalledWith('<html>order details</html>', 'Alice');
+    expect(mockParseOrderEmail).toHaveBeenCalledWith(
+      '<html>order details</html>',
+      'Alice',
+      undefined,
+      { bodyTruncated: false },
+    );
     const entry = mockWriteActivityLog.mock.calls[0][0];
     expect(entry.rawBody).toBe('<html>order details</html>');
   });
@@ -462,7 +475,9 @@ describe('POST /api/webhook - htmlUrl truncation fallback', () => {
 
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(fetchMock.mock.calls[0][0]).toBe('https://s3.example.com/full-email.html');
-    expect(mockParseOrderEmail).toHaveBeenCalledWith(fullHtml, 'Alice');
+    expect(mockParseOrderEmail).toHaveBeenCalledWith(fullHtml, 'Alice', undefined, {
+      bodyTruncated: false,
+    });
     const entry = mockWriteActivityLog.mock.calls[0][0];
     expect(entry.rawBody).toBe(fullHtml);
   });
@@ -475,7 +490,9 @@ describe('POST /api/webhook - htmlUrl truncation fallback', () => {
     const res = await POST(makeRequest(webhookBodyTruncated));
 
     expect(res.status).toBe(200);
-    expect(mockParseOrderEmail).toHaveBeenCalledWith(truncatedHtml, 'Alice');
+    expect(mockParseOrderEmail).toHaveBeenCalledWith(truncatedHtml, 'Alice', undefined, {
+      bodyTruncated: true,
+    });
     const entry = mockWriteActivityLog.mock.calls[0][0];
     expect(entry.rawBody).toBe(truncatedHtml);
     expect(warnSpy).toHaveBeenCalled();
@@ -491,7 +508,9 @@ describe('POST /api/webhook - htmlUrl truncation fallback', () => {
     const res = await POST(makeRequest(webhookBodyTruncated));
 
     expect(res.status).toBe(200);
-    expect(mockParseOrderEmail).toHaveBeenCalledWith(truncatedHtml, 'Alice');
+    expect(mockParseOrderEmail).toHaveBeenCalledWith(truncatedHtml, 'Alice', undefined, {
+      bodyTruncated: true,
+    });
     const entry = mockWriteActivityLog.mock.calls[0][0];
     expect(entry.rawBody).toBe(truncatedHtml);
     expect(warnSpy).toHaveBeenCalled();
@@ -541,7 +560,9 @@ describe('POST /api/webhook - rawUrl MIME fallback', () => {
 
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(mockExtractHtmlFromRawMime).not.toHaveBeenCalled();
-    expect(mockParseOrderEmail).toHaveBeenCalledWith(fullHtml, 'Alice');
+    expect(mockParseOrderEmail).toHaveBeenCalledWith(fullHtml, 'Alice', undefined, {
+      bodyTruncated: false,
+    });
   });
 
   it('uses the rawUrl-parsed html when htmlUrl is missing and rawUrl fetch + parse succeeds', async () => {
@@ -556,7 +577,9 @@ describe('POST /api/webhook - rawUrl MIME fallback', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(fetchMock.mock.calls[0][0]).toBe('https://s3.example.com/raw-email.eml');
     expect(mockExtractHtmlFromRawMime).toHaveBeenCalledWith(rawMime);
-    expect(mockParseOrderEmail).toHaveBeenCalledWith(fullHtml, 'Alice');
+    expect(mockParseOrderEmail).toHaveBeenCalledWith(fullHtml, 'Alice', undefined, {
+      bodyTruncated: false,
+    });
     const entry = mockWriteActivityLog.mock.calls[0][0];
     expect(entry.rawBody).toBe(fullHtml);
   });
@@ -577,7 +600,9 @@ describe('POST /api/webhook - rawUrl MIME fallback', () => {
     expect(res.status).toBe(200);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(mockExtractHtmlFromRawMime).not.toHaveBeenCalled();
-    expect(mockParseOrderEmail).toHaveBeenCalledWith(truncatedHtml, 'Alice');
+    expect(mockParseOrderEmail).toHaveBeenCalledWith(truncatedHtml, 'Alice', undefined, {
+      bodyTruncated: true,
+    });
   });
 
   it('uses the rawUrl-parsed html when the htmlUrl fetch fails and rawUrl fetch + parse succeeds', async () => {
@@ -603,7 +628,9 @@ describe('POST /api/webhook - rawUrl MIME fallback', () => {
     expect(res.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[1][0]).toBe('https://s3.example.com/raw-email.eml');
-    expect(mockParseOrderEmail).toHaveBeenCalledWith(fullHtml, 'Alice');
+    expect(mockParseOrderEmail).toHaveBeenCalledWith(fullHtml, 'Alice', undefined, {
+      bodyTruncated: false,
+    });
 
     warnSpy.mockRestore();
   });
@@ -627,9 +654,190 @@ describe('POST /api/webhook - rawUrl MIME fallback', () => {
     const res = await POST(makeRequest(webhookBodyBothUrls));
 
     expect(res.status).toBe(200);
-    expect(mockParseOrderEmail).toHaveBeenCalledWith(truncatedHtml, 'Alice');
+    expect(mockParseOrderEmail).toHaveBeenCalledWith(truncatedHtml, 'Alice', undefined, {
+      bodyTruncated: true,
+    });
     expect(warnSpy).toHaveBeenCalled();
 
     warnSpy.mockRestore();
+  });
+});
+
+describe('POST /api/webhook - Amazon email classification', () => {
+  const amazonBody = (subject: string, html = '<html>order details</html>') => ({
+    trigger: {
+      event: {
+        headers: { 'message-id': 'msg-123', subject, from: { text: 'auto-confirm@amazon.co.uk' } },
+        body: { html },
+      },
+    },
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockExtractMessageId.mockReturnValue('msg-123');
+    mockExtractOriginalSender.mockReturnValue('auto-confirm@amazon.co.uk');
+    mockFindUnique.mockResolvedValue(null);
+    mockActivityLogFindFirst.mockResolvedValue(null);
+    mockExtractOrderNumber.mockReturnValue(null);
+    mockIsNonPricedTrackingSubject.mockReturnValue(false);
+    mockClassifyAmazonEmail.mockReturnValue(null);
+    mockIsAmazonSender.mockReturnValue(false);
+    mockParseOrderEmail.mockResolvedValue({ ok: true, order: { retailer: 'Amazon', amount: 12.99, date: '2024-03-15', currency: 'GBP', description: 'AirPods case' } });
+    mockCreateYnabTransaction.mockResolvedValue('txn-456');
+    mockFindUnmatchedImport.mockResolvedValue({ matched: null, sameDayAmounts: [] });
+    mockGetSenderByEmail.mockReturnValue(mockSenderInfo);
+  });
+
+  it('writes no transaction and no alert for an Amazon shipment notice', async () => {
+    mockClassifyAmazonEmail.mockReturnValue('shipment_notice');
+
+    const { POST } = await import('./route');
+    const { sendErrorNotification } = await import('@/lib/notify');
+    const res = await POST(makeRequest(amazonBody('Dispatched: something')));
+
+    expect(res.status).toBe(200);
+    expect(mockParseOrderEmail).not.toHaveBeenCalled();
+    expect(mockCreateYnabTransaction).not.toHaveBeenCalled();
+    expect(sendErrorNotification).not.toHaveBeenCalled();
+
+    const entry = mockWriteActivityLog.mock.calls[0][0];
+    expect(entry.status).toBe('no_price_expected');
+  });
+
+  it('writes no transaction and no alert for an Amazon subscription notice', async () => {
+    mockClassifyAmazonEmail.mockReturnValue('subscription_notice');
+
+    const { POST } = await import('./route');
+    const { sendErrorNotification } = await import('@/lib/notify');
+    const res = await POST(
+      makeRequest(amazonBody('Reminder about your upcoming Subscribe & Save delivery and charge')),
+    );
+
+    expect(res.status).toBe(200);
+    expect(mockParseOrderEmail).not.toHaveBeenCalled();
+    expect(mockCreateYnabTransaction).not.toHaveBeenCalled();
+    expect(sendErrorNotification).not.toHaveBeenCalled();
+
+    const entry = mockWriteActivityLog.mock.calls[0][0];
+    expect(entry.status).toBe('subscription_notice');
+  });
+
+  it('writes no transaction and no alert for an Amazon email that states no order total', async () => {
+    mockIsAmazonSender.mockReturnValue(true);
+
+    const { POST } = await import('./route');
+    const { sendErrorNotification } = await import('@/lib/notify');
+    const res = await POST(makeRequest(amazonBody('Ordered: something')));
+
+    expect(res.status).toBe(200);
+    expect(mockParseOrderEmail).not.toHaveBeenCalled();
+    expect(mockCreateYnabTransaction).not.toHaveBeenCalled();
+    expect(sendErrorNotification).not.toHaveBeenCalled();
+
+    const entry = mockWriteActivityLog.mock.calls[0][0];
+    expect(entry.status).toBe('no_price_expected');
+    expect(entry.errorType).toBe('no_order_total');
+  });
+
+  it('still parses an Amazon email whose body states a total', async () => {
+    mockIsAmazonSender.mockReturnValue(true);
+
+    const { POST } = await import('./route');
+    await POST(
+      makeRequest(amazonBody('Ordered: something', '<html>Total\n£32.77</html>')),
+    );
+
+    expect(mockParseOrderEmail).toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/webhook - matching the bank import', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockExtractMessageId.mockReturnValue('msg-123');
+    mockExtractOriginalSender.mockReturnValue('auto-confirm@amazon.co.uk');
+    mockFindUnique.mockResolvedValue(null);
+    mockActivityLogFindFirst.mockResolvedValue(null);
+    mockExtractOrderNumber.mockReturnValue(null);
+    mockIsNonPricedTrackingSubject.mockReturnValue(false);
+    mockClassifyAmazonEmail.mockReturnValue(null);
+    mockIsAmazonSender.mockReturnValue(false);
+    mockParseOrderEmail.mockResolvedValue({ ok: true, order: { retailer: 'Amazon', amount: 32.77, date: '2024-03-15', currency: 'GBP', description: '4 items: Something' } });
+    mockCreateYnabTransaction.mockResolvedValue('txn-456');
+    mockFindUnmatchedImport.mockResolvedValue({ matched: null, sameDayAmounts: [] });
+    mockUpdateYnabTransaction.mockResolvedValue(undefined);
+    mockGetSenderByEmail.mockReturnValue(mockSenderInfo);
+  });
+
+  it('writes the description onto the matching import and creates no second transaction', async () => {
+    mockFindUnmatchedImport.mockResolvedValue({
+      matched: {
+        transactionId: 'import-1',
+        amount: -32770,
+        date: '2024-03-15',
+        payeeName: 'Amazon',
+        categoryId: null,
+      },
+      sameDayAmounts: [],
+    });
+
+    const { POST } = await import('./route');
+    const res = await POST(makeRequest(webhookBody));
+
+    expect(res.status).toBe(200);
+    expect(mockCreateYnabTransaction).not.toHaveBeenCalled();
+    expect(mockUpdateYnabTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        transactionId: 'import-1',
+        payeeName: 'Amazon',
+        memo: expect.stringContaining('4 items: Something'),
+      }),
+    );
+
+    const entry = mockWriteActivityLog.mock.calls[0][0];
+    expect(entry.status).toBe('success');
+    expect(entry.ynabResult?.transactionId).toBe('import-1');
+    expect(entry.ynabResult?.importMatch).toBe('matched');
+  });
+
+  it('keeps the category of an import that already has one', async () => {
+    mockFindUnmatchedImport.mockResolvedValue({
+      matched: {
+        transactionId: 'import-2',
+        amount: -32770,
+        date: '2024-03-15',
+        payeeName: 'Amazon',
+        categoryId: 'cat-1',
+      },
+      sameDayAmounts: [],
+    });
+
+    const { POST } = await import('./route');
+    await POST(makeRequest(webhookBody));
+
+    const call = mockUpdateYnabTransaction.mock.calls[0][0];
+    expect(call.categoryId).toBeUndefined();
+  });
+
+  it('creates the transaction when no import matches', async () => {
+    const { POST } = await import('./route');
+    await POST(makeRequest(webhookBody));
+
+    expect(mockCreateYnabTransaction).toHaveBeenCalled();
+    expect(mockUpdateYnabTransaction).not.toHaveBeenCalled();
+
+    const entry = mockWriteActivityLog.mock.calls[0][0];
+    expect(entry.ynabResult?.importMatch).toBe('unmatched');
+  });
+
+  it('records a mismatch when an import for that account and date carries another amount', async () => {
+    mockFindUnmatchedImport.mockResolvedValue({ matched: null, sameDayAmounts: [-6070] });
+
+    const { POST } = await import('./route');
+    await POST(makeRequest(webhookBody));
+
+    const entry = mockWriteActivityLog.mock.calls[0][0];
+    expect(entry.ynabResult?.importMatch).toBe('mismatch');
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { extractVisibleAmounts, reconcileAmount } from './order-amount';
+import { extractVisibleAmounts, reconcileAmount, extractOrderTotal } from './order-amount';
 
 describe('extractVisibleAmounts', () => {
   it('finds currency-prefixed amounts', () => {
@@ -86,5 +86,192 @@ describe('reconcileAmount', () => {
 
     expect(result.corrected).toBe(false);
     expect(result.amount).toBe(334);
+  });
+});
+
+// The pricing block of the Amazon order confirmation of 2026-12-05
+// (ActivityLog id 411), as `htmlToPlainText` renders it.
+const DEC_5_CONFIRMATION = [
+  'Order # 204-2415466-6524359',
+  '',
+  'View or edit order',
+  '',
+  'Amazon Basics 4-Pack Rechargeable...',
+  '',
+  'Sold by Amazon.co.uk',
+  '',
+  'Condition: New',
+  '',
+  'Quantity: 1',
+  '',
+  '£5.29',
+  '',
+  'Total',
+  '',
+  '£5.29',
+  '',
+].join('\n');
+
+// The pricing block of the Amazon order confirmation of 2026-12-12 for
+// Emily-Kate's bundle order (order 202-7135069-0155562). Four items, and the
+// total of the whole delivery — which is what the card was charged.
+const DEC_12_CONFIRMATION = [
+  'Order # 202-7135069-0155562',
+  '',
+  'View or edit order',
+  '',
+  'Breathe Right, Clear Nasal Strips...',
+  '',
+  'Sold by Amazon.co.uk',
+  '',
+  'Condition: New',
+  '',
+  'Quantity: 1',
+  '',
+  '£5.15',
+  '',
+  "Nature's Best Multi, Max Multivit...",
+  '',
+  'Sold by Pattern UK',
+  '',
+  'Condition: New',
+  '',
+  'Quantity: 1',
+  '',
+  '£12.65',
+  '',
+  'Eco Style Olive Oil Eco Styler Ha...',
+  '',
+  'Sold by Amazon.co.uk',
+  '',
+  'Condition: New',
+  '',
+  'Quantity: 1',
+  '',
+  '£4.05',
+  '',
+  "Nature's Best Multi, Max Multivit...",
+  '',
+  'Sold by Pattern UK',
+  '',
+  'Condition: New',
+  '',
+  'Quantity: 1',
+  '',
+  '£12.65',
+  '',
+  'Total',
+  '',
+  '£32.77',
+].join('\n');
+
+// The pricing block of the Amazon shipment notice of 2026-12-11
+// (ActivityLog id 431): one line, quantity two, and no total anywhere.
+const DEC_11_DISPATCHED = [
+  'Order # 204-2950510-9273100',
+  '',
+  'Track package',
+  '',
+  'by Amazon Super Absorbent Kitchen...',
+  '',
+  'Sold by Amazon.co.uk',
+  '',
+  'Condition: New',
+  '',
+  'Quantity: 2',
+  '',
+  '£3.34',
+].join('\n');
+
+describe('extractOrderTotal', () => {
+  it('reads the total of the 2026-12-05 order confirmation', () => {
+    expect(extractOrderTotal(DEC_5_CONFIRMATION)).toEqual({
+      amount: 5.29,
+      currency: 'GBP',
+      count: 1,
+    });
+  });
+
+  it('reads the total of the 2026-12-12 bundle order confirmation', () => {
+    expect(extractOrderTotal(DEC_12_CONFIRMATION)).toEqual({
+      amount: 32.77,
+      currency: 'GBP',
+      count: 1,
+    });
+  });
+
+  it('finds no total in a shipment notice that carries one line price', () => {
+    expect(extractOrderTotal(DEC_11_DISPATCHED)).toBeNull();
+  });
+
+  it('reads a total that is written on the same line as its label', () => {
+    expect(extractOrderTotal('Order total: £32.77')).toEqual({
+      amount: 32.77,
+      currency: 'GBP',
+      count: 1,
+    });
+    expect(extractOrderTotal('Total £12.65')).toEqual({
+      amount: 12.65,
+      currency: 'GBP',
+      count: 1,
+    });
+  });
+
+  it('reads a total that is written on the line after its label', () => {
+    expect(extractOrderTotal('Subtotal £10.00\nTotal\n£12.77')).toEqual({
+      amount: 12.77,
+      currency: 'GBP',
+      count: 1,
+    });
+  });
+
+  it('adds up the totals of an order that states one per item', () => {
+    // The 2026-11-11 order (202-1459946-0483567): two items, each with its own
+    // "Total" line, and the card was charged £23.42.
+    const text = [
+      'Games of My Life: The Sunday Time...',
+      '',
+      'Quantity: 1',
+      '',
+      '£20.00',
+      '',
+      'Total',
+      '',
+      '£20.00',
+      '',
+      'Rooftoppers: From the author of t...',
+      '',
+      'Quantity: 1',
+      '',
+      '£3.42',
+      '',
+      'Total',
+      '',
+      '£3.42',
+    ].join('\n');
+
+    expect(extractOrderTotal(text)).toEqual({ amount: 23.42, currency: 'GBP', count: 2 });
+  });
+
+  it('keeps the currency the total was written in', () => {
+    // A currency-converted order: the item price is in pounds, the total in euros.
+    const text = ['Quantity: 1', '', '£22.95', '', 'Total', '', '€27.41'].join('\n');
+
+    expect(extractOrderTotal(text)).toEqual({ amount: 27.41, currency: 'EUR', count: 1 });
+  });
+
+  it('finds no total when the totals are written in different currencies', () => {
+    const text = ['Total', '', '£12.00', '', 'Total', '', '€9.00'].join('\n');
+
+    expect(extractOrderTotal(text)).toBeNull();
+  });
+
+  it('ignores a label that is followed by words rather than an amount', () => {
+    expect(extractOrderTotal('Total savings\n£12.65')).toBeNull();
+  });
+
+  it('returns null when the email states no total', () => {
+    expect(extractOrderTotal('Quantity: 2\n£3.34')).toBeNull();
+    expect(extractOrderTotal('')).toBeNull();
   });
 });

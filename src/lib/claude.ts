@@ -8,7 +8,7 @@
 
 import { getSetting } from '@/lib/settings'
 import { htmlToPlainText } from '@/lib/html-text'
-import { reconcileAmount } from '@/lib/order-amount'
+import { reconcileAmount, extractOrderTotal } from '@/lib/order-amount'
 
 const MINIMAX_API_URL = 'https://api.minimax.io/v1/chat/completions'
 const MINIMAX_MODEL = 'MiniMax-M3'
@@ -123,32 +123,73 @@ function parseAndValidate(rawText: string): ParsedOrder | null {
 }
 
 /**
- * Applies the amount check that the LLM cannot do for itself.
+ * Applies the two amount rules that the LLM cannot do for itself.
  *
  * The email text is the record of what was actually charged. When the parsed
  * amount is exactly one hundred times a price visible in that text, the parser
  * dropped a decimal point — which is how a £3.34 order became £334.00 on
  * 2026-12-11. The visible price wins.
  *
+ * And when the email states an order total, that total is the amount. An order
+ * confirmation shows the price of every item and then the total of the order;
+ * the model was asked for "a total ... or a line-item price", so on a
+ * multi-item order it sometimes reported one item's price — £12.65 for a
+ * delivery the card charged £32.77. The total is read from the text and wins.
+ *
  * @param order - The order as the LLM parsed it
  * @param text - The plain text of the email body
  * @returns The order, with the amount corrected if it was wrong
  */
-function finaliseOrder(order: ParsedOrder, text: string): ParsedOrder {
-  const reconciliation = reconcileAmount(order.amount, text)
-  if (!reconciliation.corrected) return order
+function finaliseOrder(
+  order: ParsedOrder,
+  text: string,
+  bodyTruncated: boolean,
+): ParsedOrder {
+  const reconciliation = reconcileAmount(order.amount, text);
+  const reconciledAmount = reconciliation.corrected ? reconciliation.amount : order.amount;
+
+  // A body the upstream path cut short does not contain the whole pricing
+  // section, so a total read from it may be a partial sum. The model's amount
+  // stands.
+  const total = bodyTruncated ? null : extractOrderTotal(text);
+
+  // A total written in a different currency from the one the order was read in
+  // is not the amount this order was charged in pounds — the model's amount
+  // stands. A currency-converted order states its total in euros while the item
+  // price is in pounds.
+  const totalCurrencyAgrees =
+    total !== null &&
+    (total.currency === null ||
+      (order.currency === 'EUR'
+        ? total.currency === 'EUR'
+        : total.currency === 'GBP' || total.currency === 'USD'));
+
+  if (total !== null && !totalCurrencyAgrees) {
+    console.warn(
+      `Kept the parsed amount ${order.amount}: the email states a total of ` +
+        `${total.amount} ${total.currency}, which is not the currency the order was read in ` +
+        `(${order.currency})`,
+    );
+  }
+
+  const amount = totalCurrencyAgrees && total !== null ? total.amount : reconciledAmount;
+
+  if (Math.abs(amount - order.amount) < 0.005) return order;
 
   console.warn(
-    `Corrected parsed amount ${order.amount} → ${reconciliation.amount}: ` +
-      `the parser dropped a decimal point (amounts visible in the email: ` +
-      `${reconciliation.visibleAmounts.join(', ')})`,
-  )
+    `Corrected parsed amount ${order.amount} → ${amount}: ` +
+      (totalCurrencyAgrees && total !== null
+        ? `the email states an order total of ${total.amount} (amounts visible in the email: ` +
+          `${reconciliation.visibleAmounts.join(', ')})`
+        : `the parser dropped a decimal point (amounts visible in the email: ` +
+          `${reconciliation.visibleAmounts.join(', ')})`),
+  );
 
   return {
     ...order,
-    amount: reconciliation.amount,
+    amount,
     amountCorrectedFrom: order.amount,
-  }
+  };
 }
 
 /**
@@ -171,6 +212,7 @@ export async function parseOrderEmail(
   html: string,
   senderName: string,
   referenceDate?: string,
+  options?: { bodyTruncated?: boolean },
 ): Promise<ParseResult> {
   try {
     // The plain text is what the model is asked to read, and it is also the
@@ -256,7 +298,7 @@ export async function parseOrderEmail(
           detail: 'LLM response was not valid order JSON',
         }
       }
-      return { ok: true, order: finaliseOrder(parsed, text) }
+      return { ok: true, order: finaliseOrder(parsed, text, options?.bodyTruncated === true) }
     }
 
     // Default / "minimax" path — preserves the pre-selector behavior byte-for-byte
@@ -335,7 +377,7 @@ export async function parseOrderEmail(
         detail: 'LLM response was not valid order JSON',
       }
     }
-    return { ok: true, order: finaliseOrder(parsed, text) }
+    return { ok: true, order: finaliseOrder(parsed, text, options?.bodyTruncated === true) }
   } catch (err) {
     // Any failure (network error, JSON parse error) → report it as an API error
     console.error('parseOrderEmail error:', err)

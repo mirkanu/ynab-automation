@@ -22,7 +22,7 @@ export type ActivityParseResult =
 
 export interface ActivityLogEntry {
   messageId: string
-  status: 'success' | 'test' | 'parse_error' | 'ynab_error' | 'unknown_sender' | 'duplicate' | 'no_message_id' | 'invalid_amount' | 'duplicate_order' | 'no_price_expected' | 'retry_pending' | 'forwarding_verification'
+  status: 'success' | 'test' | 'parse_error' | 'ynab_error' | 'unknown_sender' | 'duplicate' | 'no_message_id' | 'invalid_amount' | 'duplicate_order' | 'no_price_expected' | 'subscription_notice' | 'retry_pending' | 'forwarding_verification'
   sender?: string
   subject?: string
   rawBody?: string
@@ -39,6 +39,10 @@ export interface ActivityLogEntry {
     categoryId?: string | null
     categoryName?: string | null
     orderNumber?: string
+    // Whether the order was matched to the bank import that already carries the charge:
+    // 'matched' (the description was written onto that import), 'unmatched' (no import for
+    // this charge), or 'mismatch' (an import for that account and date, at another amount).
+    importMatch?: 'matched' | 'unmatched' | 'mismatch'
   }
   errorType?: string
   errorMessage?: string
@@ -100,6 +104,10 @@ export interface ActivityLogPatch {
     categoryId?: string | null
     categoryName?: string | null
     orderNumber?: string
+    // Whether the order was matched to the bank import that already carries the charge:
+    // 'matched' (the description was written onto that import), 'unmatched' (no import for
+    // this charge), or 'mismatch' (an import for that account and date, at another amount).
+    importMatch?: 'matched' | 'unmatched' | 'mismatch'
   }
   orderNumber?: string | null
   retryAt?: Date | null

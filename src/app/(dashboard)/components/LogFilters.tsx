@@ -12,6 +12,7 @@ const statuses = [
   { value: 'duplicate', label: 'Duplicate' },
   { value: 'duplicate_order', label: 'Duplicate Order' },
   { value: 'no_price_expected', label: 'No Price Expected' },
+  { value: 'subscription_notice', label: 'Subscription Notice' },
   { value: 'no_message_id', label: 'No Message ID' },
   { value: 'retry_pending', label: 'Retry Pending' },
   { value: 'forwarding_verification', label: 'Forwarding Verification' },
