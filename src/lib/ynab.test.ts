@@ -7,6 +7,8 @@ vi.mock('@/lib/settings', () => ({
 
 import {
   createYnabTransaction,
+  findUnmatchedImport,
+  updateYnabTransaction,
   getCategories,
   findCategory,
   type YnabTransactionParams,
@@ -323,5 +325,196 @@ describe('findCategory', () => {
 
   it('returns null for an empty categories array', () => {
     expect(findCategory([], 'Groceries')).toBeNull();
+  });
+});
+
+describe('findUnmatchedImport', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  const IMPORT_ROWS = [
+    {
+      id: 'txn-a',
+      account_id: 'acc-123',
+      date: '2024-03-15',
+      amount: -12990,
+      payee_name: 'Amazon',
+      category_id: null,
+      import_id: 'imp-1',
+      matched_transaction_id: null,
+    },
+    {
+      id: 'txn-b',
+      account_id: 'acc-123',
+      date: '2024-03-15',
+      amount: -32770,
+      payee_name: 'Amazon',
+      category_id: 'cat-1',
+      import_id: 'imp-2',
+      matched_transaction_id: null,
+    },
+    {
+      id: 'txn-c',
+      account_id: 'acc-123',
+      date: '2024-03-15',
+      amount: -32770,
+      payee_name: 'Amazon',
+      category_id: null,
+      import_id: 'imp-3',
+      matched_transaction_id: 'txn-d',
+    },
+    {
+      id: 'txn-e',
+      account_id: 'acc-999',
+      date: '2024-03-15',
+      amount: -32770,
+      payee_name: 'Amazon',
+      category_id: null,
+      import_id: 'imp-4',
+      matched_transaction_id: null,
+    },
+  ];
+
+  function makeTransactionsResponse(rows: unknown[]) {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ data: { transactions: rows } }),
+    };
+  }
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it('finds the unmatched import with the same account, amount and date', async () => {
+    fetchMock.mockResolvedValueOnce(makeTransactionsResponse(IMPORT_ROWS));
+
+    const result = await findUnmatchedImport({
+      budgetId: 'bud-456',
+      accountId: 'acc-123',
+      amountMilliunits: -32770,
+      date: '2024-03-15',
+    });
+
+    expect(result.matched).toEqual({
+      transactionId: 'txn-b',
+      amount: -32770,
+      date: '2024-03-15',
+      payeeName: 'Amazon',
+      categoryId: 'cat-1',
+    });
+    // The other unmatched import for that account and day is reported, not matched.
+    expect(result.sameDayAmounts).toEqual([-12990]);
+  });
+
+  it('does not match an import that is already matched to another transaction', async () => {
+    fetchMock.mockResolvedValueOnce(makeTransactionsResponse([IMPORT_ROWS[2]]));
+
+    const result = await findUnmatchedImport({
+      budgetId: 'bud-456',
+      accountId: 'acc-123',
+      amountMilliunits: -32770,
+      date: '2024-03-15',
+    });
+
+    expect(result.matched).toBeNull();
+  });
+
+  it('does not match an import on another account', async () => {
+    fetchMock.mockResolvedValueOnce(makeTransactionsResponse([IMPORT_ROWS[3]]));
+
+    const result = await findUnmatchedImport({
+      budgetId: 'bud-456',
+      accountId: 'acc-123',
+      amountMilliunits: -32770,
+      date: '2024-03-15',
+    });
+
+    expect(result.matched).toBeNull();
+  });
+
+  it('reports the other unmatched imports on that account and date', async () => {
+    fetchMock.mockResolvedValueOnce(makeTransactionsResponse([IMPORT_ROWS[0]]));
+
+    const result = await findUnmatchedImport({
+      budgetId: 'bud-456',
+      accountId: 'acc-123',
+      amountMilliunits: -32770,
+      date: '2024-03-15',
+    });
+
+    expect(result.matched).toBeNull();
+    expect(result.sameDayAmounts).toEqual([-12990]);
+  });
+
+  it('throws when YNAB returns a non-2xx response', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) });
+
+    await expect(
+      findUnmatchedImport({
+        budgetId: 'bud-456',
+        accountId: 'acc-123',
+        amountMilliunits: -32770,
+        date: '2024-03-15',
+      }),
+    ).rejects.toThrow('YNAB API error: 401');
+  });
+});
+
+describe('updateYnabTransaction', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ data: { transaction: { id: 'txn-a' } } }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it('updates the named fields of the transaction', async () => {
+    await updateYnabTransaction({
+      budgetId: 'bud-456',
+      transactionId: 'txn-a',
+      payeeName: 'Amazon',
+      memo: 'Alice: AirPods case - Automatically added from email',
+      categoryId: null,
+    });
+
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe(
+      'https://api.youneedabudget.com/v1/budgets/bud-456/transactions/txn-a',
+    );
+    expect(options.method).toBe('PUT');
+    expect(JSON.parse(options.body)).toEqual({
+      transaction: {
+        payee_name: 'Amazon',
+        memo: 'Alice: AirPods case - Automatically added from email',
+        category_id: null,
+      },
+    });
+  });
+
+  it('leaves the category alone when it is not given', async () => {
+    await updateYnabTransaction({
+      budgetId: 'bud-456',
+      transactionId: 'txn-a',
+      memo: 'Alice: AirPods case',
+    });
+
+    const [, options] = fetchMock.mock.calls[0];
+    expect(JSON.parse(options.body).transaction).not.toHaveProperty('category_id');
   });
 });

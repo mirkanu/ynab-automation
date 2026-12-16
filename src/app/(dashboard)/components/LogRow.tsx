@@ -27,6 +27,7 @@ const statusColors: Record<string, { bg: string; text: string }> = {
   no_message_id: { bg: '#f3f4f6', text: '#6b7280' },
   duplicate_order: { bg: '#f3f4f6', text: '#6b7280' },
   no_price_expected: { bg: '#f3f4f6', text: '#6b7280' },
+  subscription_notice: { bg: '#f3f4f6', text: '#6b7280' },
   retry_pending: { bg: '#fef3c7', text: '#92400e' },
   forwarding_verification: { bg: '#ede9fe', text: '#5b21b6' },
 };
@@ -41,6 +42,7 @@ const statusLabels: Record<string, string> = {
   no_message_id: 'No ID',
   duplicate_order: 'Duplicate Order',
   no_price_expected: 'No Price Expected',
+  subscription_notice: 'Subscription Notice',
   retry_pending: 'Retry Pending',
   forwarding_verification: 'Forwarding Verification',
 };

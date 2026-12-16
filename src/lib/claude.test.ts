@@ -87,6 +87,18 @@ const multiItemHtml = `
   </body></html>
 `;
 
+// An email that states no order total — a shipment notice, for instance.
+const noTotalHtml = `
+  <html><body>
+    <blockquote type="cite">
+      <b>From:</b> "Amazon.co.uk" &lt;shipment-tracking@amazon.co.uk&gt;
+      <p>Your package was dispatched!</p>
+      <p>Item: The Pirates' Treasure</p>
+      <p>£12.99</p>
+    </blockquote>
+  </body></html>
+`;
+
 describe('parseOrderEmail', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -254,12 +266,35 @@ describe('parseOrderEmail', () => {
     expect(sentPrompt).toContain('return amount: 0');
   });
 
-  it('passes through amount 0 when Claude reports no explicit total found (route layer rejects it downstream)', async () => {
+  it('uses the order total the email states when Claude reports no amount (route layer rejects a missing amount downstream)', async () => {
     mockFetch.mockResolvedValueOnce(minimaxResponse('{"amount": 0, "description": "some item", "retailer": "Amazon", "currency": "GBP", "date": "2024-03-15"}'));
 
     const order = expectOrder(await parseOrderEmail(sampleHtml, 'Alice'));
 
-    expect(order.amount).toBe(0);
+    // The email states "Order Total: £12.99". The total in the email is the
+    // amount, whatever the model returned.
+    expect(order.amount).toBe(12.99);
+    expect(order.amountCorrectedFrom).toBe(0);
+  });
+
+  it('uses the order total the email states when Claude read a different amount', async () => {
+    mockFetch.mockResolvedValueOnce(minimaxResponse('{"amount": 74.99, "description": "Mattress", "retailer": "Amazon", "currency": "GBP", "date": "2024-03-15"}'));
+
+    const order = expectOrder(await parseOrderEmail(sampleHtml, 'Alice'));
+
+    // The email states "Order Total: £12.99". A line-item price of £74.99 is
+    // not the order total, and it is recorded as the original.
+    expect(order.amount).toBe(12.99);
+    expect(order.amountCorrectedFrom).toBe(74.99);
+  });
+
+  it('keeps the amount Claude read when the email states no order total', async () => {
+    mockFetch.mockResolvedValueOnce(minimaxResponse('{"amount": 12.99, "description": "some item", "retailer": "Amazon", "currency": "GBP", "date": "2024-03-15"}'));
+
+    const order = expectOrder(await parseOrderEmail(noTotalHtml, 'Alice'));
+
+    expect(order.amount).toBe(12.99);
+    expect(order.amountCorrectedFrom).toBeUndefined();
   });
 
   it('strips a leading <think>...</think> reasoning block before parsing JSON (MiniMax-M3 is a reasoning model)', async () => {
@@ -267,7 +302,7 @@ describe('parseOrderEmail', () => {
       '<think>The total is £74.99, sold by Amazon.</think>\n\n{"amount": 74.99, "description": "Mattress", "retailer": "Amazon", "currency": "GBP", "date": "2024-03-15"}',
     ));
 
-    const order = expectOrder(await parseOrderEmail(sampleHtml, 'Alice'));
+    const order = expectOrder(await parseOrderEmail(noTotalHtml, 'Alice'));
 
     expect(order.amount).toBe(74.99);
     expect(order.retailer).toBe('Amazon');

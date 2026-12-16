@@ -203,6 +203,23 @@ Rollback is a redeploy of the previous code: the app is deployed by checking
 out `master` on the host and rebuilding the container, and neither the
 classification nor the matching changes any stored data.
 
+## Measurements
+
+Taken over every stored email with `scripts/measure-order-totals.ts`, on
+2026-12-16: **339** emails with a body — 197 Amazon order confirmations, 105
+Amazon shipment notices, 36 other retailers' mail, 1 Amazon email of another
+kind.
+
+| Question | Answer |
+|---|---|
+| Order confirmations with no total | **32 of 197** — and every one of them is a body the old Pipedream path cut at 100,000 characters. **No complete order confirmation lacks a total.** |
+| Shipment notices with no total | 24 of 105; the 81 that have one are the older template's per-item totals |
+| Emails whose recorded amount differs from the email's total | **2** — both currency-converted orders (a pound item price, a euro total), where the currency rule leaves the model's amount alone |
+| Emails the "first total" rule would have got wrong | 2 (the 2026-08-23 and 2026-11-11 orders, whose totals are per item and add up) — the sum rule gets them right |
+
+So the "no total means no transaction" rule cannot lose a real order: every
+complete order confirmation states a total.
+
 ## Open Questions
 
 - Does Amazon send an order confirmation for **every** Subscribe & Save

@@ -213,6 +213,145 @@ export const TRACKING_ONLY_SENDERS: string[] = [
 ];
 
 /**
+ * The kinds of Amazon email the app sees.
+ *
+ * - `order_confirmation` — "Ordered: '...'", the one Amazon email that carries an
+ *   order total. It is the only Amazon email allowed to supply an amount.
+ * - `shipment_notice` — "Dispatched:", "Out for delivery:", "Delivered:". These report
+ *   the status of a parcel. They show a single line price, or nothing, and never an
+ *   order total; a Subscribe & Save delivery is a bundle, so the line price is a
+ *   fraction of what the card is charged.
+ * - `subscription_notice` — "Reminder about your upcoming Subscribe & Save delivery and
+ *   charge", "Your new subscription". These announce a delivery and its price BEFORE the
+ *   charge is made.
+ */
+export type AmazonEmailClass =
+  | 'order_confirmation'
+  | 'shipment_notice'
+  | 'subscription_notice';
+
+/** Senders that send Amazon order confirmations ("Ordered: ..."). */
+export const AMAZON_ORDER_CONFIRMATION_SENDERS: string[] = [
+  'auto-confirm@amazon.co.uk',
+];
+
+/** Senders that send Amazon shipment-status notices. */
+export const AMAZON_SHIPMENT_SENDERS: string[] = [
+  'shipment-tracking@amazon.co.uk',
+  'order-update@amazon.co.uk',
+];
+
+/** Senders that send Amazon Subscribe & Save notices (pre-charge, notification only). */
+export const AMAZON_SUBSCRIPTION_SENDERS: string[] = [
+  'no-reply@amazon.co.uk',
+];
+
+/** Subject prefixes (lowercase) that mark an Amazon order confirmation. */
+export const AMAZON_ORDER_CONFIRMATION_SUBJECT_PREFIXES: string[] = [
+  'ordered:',
+];
+
+/**
+ * Subject prefixes (lowercase) that mark an Amazon shipment-status notice.
+ *
+ * "Dispatched:" is here because the price it shows is the price of one item in a
+ * delivery that may hold several, not the order total.
+ */
+export const AMAZON_SHIPMENT_SUBJECT_PREFIXES: string[] = [
+  'dispatched:',
+  'out for delivery:',
+  'delivered:',
+  'arriving today:',
+  'arriving tomorrow:',
+];
+
+/**
+ * Strips the prefixes a mail client adds when a person forwards a message.
+ *
+ * A manually forwarded Amazon email arrives with "Fwd: Dispatched: ..." — the original
+ * subject is still there, but a prefix comparison against it fails. The forwarding
+ * prefix is not part of what Amazon wrote, so it comes off before anything is matched
+ * against the subject.
+ */
+export function normaliseForwardedSubject(subject: string): string {
+  let normalised = subject.trim();
+  // A forwarded message can carry several prefixes ("Fwd: Re: ..."), so strip them
+  // until the subject stops changing.
+  for (;;) {
+    const match = normalised.match(/^(?:fwd|fw|re)\s*:\s*/i);
+    if (!match) break;
+    normalised = normalised.slice(match[0].length).trim();
+  }
+  return normalised;
+}
+
+/**
+ * Whether an email was sent by Amazon.
+ *
+ * The sender of a forwarded Amazon email is still Amazon: Gmail keeps the
+ * original `From:` when it forwards a message, and the inbound Worker reads
+ * that same header. So the address is enough to tell an Amazon email from any
+ * other one, without reading the body.
+ *
+ * @param senderEmail - The original sender's email address, or null
+ */
+export function isAmazonSender(senderEmail: string | null): boolean {
+  try {
+    if (!senderEmail) return false;
+    return /@amazon\.[a-z.]+/i.test(senderEmail.trim());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Classifies an Amazon email by the sender that sent it and the subject it carries.
+ *
+ * This runs before the model is called. Only an order confirmation may supply an
+ * amount; the other two classes carry prices but no order, and writing a transaction
+ * from them puts a wrong number into the budget.
+ *
+ * @param subject - The email subject line, or null
+ * @param senderEmail - The original sender's email address, or null
+ * @returns The class of the email, or null when it is not an Amazon email this table
+ *          knows about (in which case the amount rules decide what happens)
+ */
+export function classifyAmazonEmail(
+  subject: string | null,
+  senderEmail: string | null,
+): AmazonEmailClass | null {
+  try {
+    if (!subject || !senderEmail) return null;
+    const senderLower = senderEmail.trim().toLowerCase();
+    const subjectLower = normaliseForwardedSubject(subject).toLowerCase();
+
+    if (AMAZON_SUBSCRIPTION_SENDERS.includes(senderLower)) {
+      return 'subscription_notice';
+    }
+
+    if (AMAZON_ORDER_CONFIRMATION_SENDERS.includes(senderLower)) {
+      return AMAZON_ORDER_CONFIRMATION_SUBJECT_PREFIXES.some((prefix) =>
+        subjectLower.startsWith(prefix),
+      )
+        ? 'order_confirmation'
+        : null;
+    }
+
+    if (AMAZON_SHIPMENT_SENDERS.includes(senderLower)) {
+      return AMAZON_SHIPMENT_SUBJECT_PREFIXES.some((prefix) =>
+        subjectLower.startsWith(prefix),
+      )
+        ? 'shipment_notice'
+        : null;
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Determines whether an email subject/sender combination represents a non-priced delivery-status
  * tracking update (e.g. "Out for delivery:") that should be skipped before Claude parsing —
  * these emails contain no price to extract by design.
